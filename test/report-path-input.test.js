@@ -27,7 +27,7 @@ require.cache[obsSdkId] = {
   children: [],
 };
 
-const { resolveReportPathInput } = require('../index');
+const { resolveReportPathInput } = require('../src/index');
 
 // 临时替换 console.log 捕获输出（断言弃用警告），结束恢复
 function withCapturedConsoleLog(fn) {

@@ -6,7 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const { findGitDir, resolveRepoRoot } = require('../index');
+const { findGitDir, resolveRepoRoot } = require('../src/index');
 
 /** 构造临时目录树：segments 相对 root 依次创建为目录 */
 function mkdirs(root, segments) {

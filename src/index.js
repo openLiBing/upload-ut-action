@@ -1,6 +1,6 @@
 'use strict';
 
-const { installFetchPolyfill } = require('./src/util/fetchPolyfill');
+const { installFetchPolyfill } = require('./util/fetchPolyfill');
 // GitCode 插件 runtime 为 node16，无全局 fetch；注入最小 polyfill，否则
 // OIDC SDK 会回退 require('undici') 导致 "Cannot find module 'undici'"。
 installFetchPolyfill();
@@ -8,16 +8,16 @@ installFetchPolyfill();
 const fs = require('fs');
 const path = require('path');
 
-const ReportScanner = require('./src/parser/ReportScanner');
-const JacocoParser = require('./src/parser/JacocoParser');
-const CoveragePyParser = require('./src/parser/CoveragePyParser');
-const GoTestParser = require('./src/parser/GoTestParser');
-const GcovParser = require('./src/parser/GcovParser');
-const C8Parser = require('./src/parser/C8Parser');
-const CargoLlvmCovParser = require('./src/parser/CargoLlvmCovParser');
-const CoverageNormalizer = require('./src/normalizer/CoverageNormalizer');
-const ObsUploader = require('./src/obs/ObsUploader');
-const { detectPlatform } = require('./src/util/platform');
+const ReportScanner = require('./parser/ReportScanner');
+const JacocoParser = require('./parser/JacocoParser');
+const CoveragePyParser = require('./parser/CoveragePyParser');
+const GoTestParser = require('./parser/GoTestParser');
+const GcovParser = require('./parser/GcovParser');
+const C8Parser = require('./parser/C8Parser');
+const CargoLlvmCovParser = require('./parser/CargoLlvmCovParser');
+const CoverageNormalizer = require('./normalizer/CoverageNormalizer');
+const ObsUploader = require('./obs/ObsUploader');
+const { detectPlatform } = require('./util/platform');
 
 const PARSER_MAP = {
   jacoco: JacocoParser,
