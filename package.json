@@ -5,7 +5,6 @@
   "main": "src/index.js",
   "scripts": {
     "build": "ncc build src/index.js -o dist",
-    "zip": "node zip.js",
     "test": "node --test"
   },
   "author": "openLiBing",
@@ -15,8 +14,7 @@
     "esdk-obs-nodejs": "^3.26.2"
   },
   "devDependencies": {
-    "@vercel/ncc": "^0.38.1",
-    "adm-zip": "^0.5.16"
+    "@vercel/ncc": "^0.38.1"
   },
   "engines": {
     "node": ">=16.0.0"
