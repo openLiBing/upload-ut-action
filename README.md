@@ -140,7 +140,7 @@ jobs:
 ```bash
 npm install        # 安装依赖
 npm test           # 运行单元测试
-npm run build      # ncc 打包到 dist/，并生成 upload-ut-action.zip
+npm run build      # ncc 打包到 dist/
 ```
 
 修改源码后需重新构建 `dist`，`action.yml` 中 `runs.main` 指向 `dist/index.js`。
@@ -159,8 +159,8 @@ npm run build      # ncc 打包到 dist/，并生成 upload-ut-action.zip
 upload-ut-action/
 ├── action.yml       # Action 元数据：输入、输出、运行入口
 ├── package.json     # 构建编排
-├── index.js         # 主流程：扫描 → 解析 → 转换 → 上报
 ├── src/
+│   ├── index.js     # 主流程：扫描 → 解析 → 转换 → 上报
 │   ├── parser/      # 各工具报告的解析器
 │   ├── normalizer/  # 标准 JSON 转换
 │   ├── util/        # 平台判定等通用工具

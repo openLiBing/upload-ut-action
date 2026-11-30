@@ -63,7 +63,7 @@ stages:
 
           - name: Run tests with coverage
             # c8 采集 V8 覆盖率，产出 coverage/coverage-final.json 供平台上报
-            run: npx --yes c8@10 --all --include='src/**/*.js' --include='index.js' --reporter=text --reporter=json npm test
+            run: npx --yes c8@10 --all --include='src/**/*.js' --include='src/index.js' --reporter=text --reporter=json npm test
 
           - name: Upload UT coverage
             if: ${{ always() }}

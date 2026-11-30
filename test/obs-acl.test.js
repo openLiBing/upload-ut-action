@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 
 // ============ Part 0：在加载任何业务模块前劫持 require.cache 注入 SDK mock ============
-// index.js / ObsUploader.js 在模块加载期 require 真实 SDK，mock 必须先于 require('../index')
+// src/index.js / ObsUploader.js 在模块加载期 require 真实 SDK，mock 必须先于 require('../src/index')
 
 const recorded = { constructorArgs: null, putObjectArgs: [], closeCount: 0 };
 
@@ -40,16 +40,16 @@ require.cache[oidcId] = {
   exports: fakeOidc, children: [],
 };
 
-// ============ Part 1：index.js / action.yml 不再有 obs_acl 输入 ============
+// ============ Part 1：src/index.js / action.yml 不再有 obs_acl 输入 ============
 
 const fs = require('node:fs');
 const path = require('node:path');
 
 const repoRoot = path.join(__dirname, '..');
 
-test('index.js 不再读取 obs_acl 输入', () => {
-  const src = fs.readFileSync(path.join(repoRoot, 'index.js'), 'utf8');
-  assert.ok(!/obs_acl/i.test(src), 'index.js 不应残留 obs_acl 逻辑');
+test('src/index.js 不再读取 obs_acl 输入', () => {
+  const src = fs.readFileSync(path.join(repoRoot, 'src', 'index.js'), 'utf8');
+  assert.ok(!/obs_acl/i.test(src), 'src/index.js 不应残留 obs_acl 逻辑');
 });
 
 test('action.yml 不再声明 obs_acl 输入', () => {

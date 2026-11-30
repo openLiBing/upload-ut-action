@@ -6,7 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const { resolvePlatformContext } = require('../index');
+const { resolvePlatformContext } = require('../src/index');
 const { detectPlatform } = require('../src/util/platform');
 
 test('detectPlatform：GITHUB_ACTIONS=true 且无 GitCode 上下文 → GitHub', () => {

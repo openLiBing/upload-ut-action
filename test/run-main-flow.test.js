@@ -41,7 +41,7 @@ ObsUploader.uploadAndNotify = async (standardJson, meta, opts) => {
 };
 
 // index.js 的 run 等导出在模块加载期绑定，require 放在 mock 注入之后
-const { run } = require('../index');
+const { run } = require('../src/index');
 
 /** run() 依赖的环境变量全集：断言前逐一清空，避免宿主/CI 环境串扰（含 runner 注入变量）。 */
 const ENV_KEYS = [
