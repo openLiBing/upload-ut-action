@@ -25916,12 +25916,21 @@ function buildFileDetails(files, repoRoot) {
   return out;
 }
 
-/** 当前时刻格式化为 yyyy-MM-dd HH:mm:ss（检测完成时间打点，与后端 parseDetectionTime 兼容的空格分隔格式） */
+/** 北京时间固定偏移（UTC+8）：检测时间口径与 Coderepo 服务端（Asia/Shanghai）对齐 */
+const BEIJING_UTC_OFFSET_MS = 8 * 60 * 60 * 1000;
+
+/**
+ * 当前时刻格式化为 yyyy-MM-dd HH:mm:ss（检测完成时间打点，与后端 parseDetectionTime 兼容的空格分隔格式）。
+ *
+ * 固定按北京时间（UTC+8）输出、与运行环境时区解耦：GitCode Action runner 容器默认 UTC，
+ * 若取进程本地墙上时间，后端按 Asia/Shanghai 入库会导致检测时间偏早 8h（且随 runner 时区漂移）。
+ */
 function formatDateTime(date) {
   const p = (n) => String(n).padStart(2, '0');
+  const beijing = new Date(date.getTime() + BEIJING_UTC_OFFSET_MS);
   return (
-    `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}` +
-    ` ${p(date.getHours())}:${p(date.getMinutes())}:${p(date.getSeconds())}`
+    `${beijing.getUTCFullYear()}-${p(beijing.getUTCMonth() + 1)}-${p(beijing.getUTCDate())}` +
+    ` ${p(beijing.getUTCHours())}:${p(beijing.getUTCMinutes())}:${p(beijing.getUTCSeconds())}`
   );
 }
 
@@ -25969,7 +25978,7 @@ function normalize(parsedList, meta, repoRoot) {
   return out;
 }
 
-module.exports = { normalize, normalizeFilePath, buildFileDetails };
+module.exports = { normalize, normalizeFilePath, buildFileDetails, formatDateTime };
 
 
 /***/ }),
