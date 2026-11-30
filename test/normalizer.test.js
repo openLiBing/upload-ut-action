@@ -5,6 +5,27 @@ const assert = require('node:assert');
 
 const CoverageNormalizer = require('../src/normalizer/CoverageNormalizer');
 
+// 检测时间时区口径锁定：固定按北京时间（UTC+8）输出、与 runner 容器时区解耦
+// （runner 默认 UTC 时若取本地墙上时间，后端按 Asia/Shanghai 入库会偏早 8h，且随 runner 时区漂移）
+test('CoverageNormalizer formatDateTime 固定北京时间输出，与运行环境时区解耦', () => {
+  const { formatDateTime } = CoverageNormalizer;
+  // UTC 输入 2026-11-30T12:25:31Z → 北京时间 2026-11-30 20:25:31
+  assert.strictEqual(
+    formatDateTime(new Date('2026-11-30T12:25:31Z')),
+    '2026-11-30 20:25:31'
+  );
+  // 跨日边界：UTC 2026-11-30 16:30:00Z → 北京时间 2026-12-01 00:30:00
+  assert.strictEqual(
+    formatDateTime(new Date('2026-11-30T16:30:00Z')),
+    '2026-12-01 00:30:00'
+  );
+  // 北京时间与真实时区无关：即使进程时区为 UTC+6（UTC 13:11:44Z → 北京 21:11:44），输出仍按 UTC+8
+  assert.strictEqual(
+    formatDateTime(new Date('2026-11-27T13:11:44Z')),
+    '2026-11-27 21:11:44'
+  );
+});
+
 test('CoverageNormalizer 单报告组装标准 JSON', () => {
   const parsed = {
     tool: 'jacoco',
