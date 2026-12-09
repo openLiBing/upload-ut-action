@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
+const { execFileSync } = require('node:child_process');
 const os = require('node:os');
 const path = require('node:path');
 
@@ -79,6 +80,14 @@ const ENV_KEYS = [
  */
 async function runAction({ uploadResult, env = {} } = {}) {
   const stepOutput = path.join(os.tmpdir(), `ut-step-output-${process.pid}-${Date.now()}.txt`);
+  // 隔离工作区：模拟 CI 里 checkout 的就是平台仓（remote 与平台仓一致），
+  // 避免宿主仓库 remote（fork）触发多仓推断而改变 commitId
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'ut-ws-'));
+  execFileSync('git', ['init', '-b', 'main'], { cwd: workspace, stdio: 'ignore' });
+  execFileSync('git', ['remote', 'add', 'origin', 'https://gitcode.com/openlibing/upload-ut-action.git'], {
+    cwd: workspace,
+    stdio: 'ignore'
+  });
   const saved = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
   ObsUploader.uploadAndNotify = async (standardJson, meta, opts) => {
     captured.push({ standardJson, meta, opts });
@@ -96,6 +105,7 @@ async function runAction({ uploadResult, env = {} } = {}) {
     process.env.ATOMGIT_SHA = 'abc123def';
     process.env.ATOMGIT_REPOSITORY = 'openlibing/upload-ut-action';
     process.env.STEP_OUTPUT = stepOutput;
+    process.env.WORKSPACE = workspace;
     Object.entries(env).forEach(([k, v]) => {
       process.env[k] = v;
     });
@@ -112,6 +122,7 @@ async function runAction({ uploadResult, env = {} } = {}) {
       }
     });
     fs.rmSync(stepOutput, { force: true });
+    fs.rmSync(workspace, { recursive: true, force: true });
     ObsUploader.uploadAndNotify = realUploadAndNotify;
   }
 }

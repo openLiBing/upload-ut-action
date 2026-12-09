@@ -18,6 +18,7 @@ const CargoLlvmCovParser = require('./parser/CargoLlvmCovParser');
 const CoverageNormalizer = require('./normalizer/CoverageNormalizer');
 const ObsUploader = require('./obs/ObsUploader');
 const { detectPlatform } = require('./util/platform');
+const { resolveAttribution } = require('./utils/attribution');
 
 const PARSER_MAP = {
   jacoco: JacocoParser,
@@ -224,7 +225,38 @@ async function run() {
   const region = resolveRegion();
 
   const platform = resolvePlatformContext();
-  const { gitUrl, branchName, pipelineRunId, commitId, repoName, workspace, runNumber, pipelineName } = platform;
+  const {
+    gitUrl: platformGitUrl,
+    branchName: platformBranchName,
+    pipelineRunId,
+    commitId: platformCommitId,
+    repoName: platformRepoName,
+    workspace,
+    runNumber,
+    pipelineName
+  } = platform;
+
+  // 多仓归因（v1.0.3）：repository / ref / path 三个可选输入 + 扫描根 git 推断；
+  // 三输入缺省时单仓自扫与 v1.0.2 逐字段一致。
+  const attribution = resolveAttribution({
+    inputs: {
+      repository: getInput('repository'),
+      ref: getInput('ref'),
+      path: getInput('path')
+    },
+    workspace,
+    isGitHub: platform.isGithub,
+    platform: {
+      gitUrl: platformGitUrl,
+      branchName: platformBranchName,
+      commitId: platformCommitId,
+      repoName: platformRepoName,
+      repo: platform.isGithub
+        ? process.env.GITHUB_REPOSITORY || ''
+        : process.env.ATOMGIT_REPOSITORY || process.env.GIT_REPOSITORY || ''
+    }
+  });
+  const { gitUrl, branchName, commitId, obsRepoName: repoName } = attribution;
 
   console.log('===== upload-ut-action 启动 =====');
   console.log(`[INFO] 运行平台: ${platform.isGithub ? 'GitHub Actions' : 'GitCode Actions'}`);
@@ -273,7 +305,7 @@ async function run() {
     process.exit(1);
   }
 
-  const repoRoot = resolveRepoRoot(workspace);
+  const repoRoot = resolveRepoRoot(attribution.scanRoot);
   const standardJson =
     CoverageNormalizer.normalize(
       parsedList,

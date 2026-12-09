@@ -1,5 +1,5 @@
 name: "upload-ut-action"
-version: 1.0.2
+version: 1.0.3
 author: "openLiBing"
 description: "解析多种单元测试覆盖率报告（jacoco / coverage.py / go test / gcov+llvm-cov / c8 / cargo-llvm-cov）为标准 JSON，上传 OBS 并回调 OpenLibing coderepo。支持 GitCode Actions 与 GitHub Actions，OIDC 认证，SDK 自包含换证"
 
@@ -24,6 +24,42 @@ inputs:
     layout:
       type: "input"
       label: "覆盖率报告路径（旧名，已弃用，建议改用 report_path）"
+      extend_prop:
+        visible_conditions: []
+        disabled_conditions: []
+      validation:
+        required_message: ""
+  repository:
+    description: "目标仓标识（可选，与 checkout 参数同名），两种形态：完整 .git URL（GitCode 形态）或 owner/name 短写（GitHub 形态）。非空时作为回调 gitUrl 与 OBS 路径仓名；缺省时单仓沿用平台上下文，扫描根 remote 与平台仓不同时取扫描根 remote。非上述两种形态即报错"
+    required: false
+    default: ""
+    layout:
+      type: "input"
+      label: "目标仓（多仓模式）"
+      extend_prop:
+        visible_conditions: []
+        disabled_conditions: []
+      validation:
+        required_message: ""
+  ref:
+    description: "目标仓引用（可选，与 checkout 参数同名），支持分支 / tag / commitId 三形态。非空时作为回调 branchName 的归因输入：分支名原样上报；tag / commitId 先解析为该提交所属分支再上报（规则：分支顶端命中 → 默认分支 → 字典序首个，候选见 [branch] 日志；浅克隆候选为空时补一次 fetch --unshallow 后重查），解析不到回落平台分支并告警。缺省时单仓沿用平台上下文，多仓模式从扫描根 git 元数据推断。ref 须为合法 git 引用名"
+    required: false
+    default: ""
+    layout:
+      type: "input"
+      label: "目标仓引用（多仓模式）"
+      extend_prop:
+        visible_conditions: []
+        disabled_conditions: []
+      validation:
+        required_message: ""
+  path:
+    description: "扫描根目录（可选，与 checkout 参数同名），相对 workspace 的路径。缺省为 workspace（'./' 与 '.' 视同未提供）。用于 git 归因推断与覆盖率报告相对路径解析根；目录不存在或解析到工作区外即报错"
+    required: false
+    default: ""
+    layout:
+      type: "input"
+      label: "扫描根目录（多仓模式）"
       extend_prop:
         visible_conditions: []
         disabled_conditions: []
