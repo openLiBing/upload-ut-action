@@ -9,7 +9,7 @@ const path = require('path');
 const { resolveAttribution, findGitRoot, isWithinWorkspace, normalizePathInput, isFullSha } = require('../src/utils/attribution');
 
 const PLATFORM = {
-  gitUrl: 'https://gitcode.com/openlibing/ci.git',
+  gitUrl: 'https://gitcode.com/openlibing/ci',
   branchName: 'ci-main',
   commitId: 'ci-commit-sha',
   repoName: 'ci',
@@ -109,7 +109,7 @@ test('repository 显式：gitUrl / OBS 仓名归因到目标仓，commitId 取�
         netRun: makeRunner({})
       });
       assert.equal(res.multiRepo, true);
-      assert.equal(res.gitUrl, 'https://gitcode.com/openlibing/repo-a.git');
+      assert.equal(res.gitUrl, 'https://gitcode.com/openlibing/repo-a');
       assert.equal(res.obsRepoName, 'repo-a');
       assert.equal(res.branchName, 'master');
       assert.equal(res.commitId, 'target-head-sha');
@@ -185,7 +185,7 @@ test('扫描根 remote 与平台仓不同 → 判定多仓并从 git 推断分�
       assert.equal(res.branchName, 'release/2026.11');
       assert.equal(res.commitId, 'target-head');
       // 未传 repository 时，gitUrl / OBS 仓名同样从扫描根 remote 推断，保证四段归因一致
-      assert.equal(res.gitUrl, 'https://gitcode.com/openlibing/other.git');
+      assert.equal(res.gitUrl, 'https://gitcode.com/openlibing/other');
       assert.equal(res.obsRepoName, 'other');
     }
   );

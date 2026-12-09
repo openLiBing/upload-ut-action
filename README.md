@@ -19,7 +19,7 @@
 | `region`      | 否   | `cn-southwest-2` | 华为云区域                                                                                                    |
 | `repository`  | 否   | -                | 目标仓标识（完整 `.git` URL 或 `owner/name` 短写）：回调 `gitUrl` 与 OBS 仓名；缺省时单仓走平台上下文         |
 | `ref`         | 否   | -                | 目标仓引用（分支 / tag / commitId）：tag / commitId 解析为所属分支后上报 `branchName`；缺省时单仓走平台上下文 |
-| `path`        | 否   | -                | 扫描根目录（相对 workspace），用于 git 归因与报告相对路径解析；缺省 `workspace`                               |
+| `path`        | 否   | -                | 扫描根目录（相对 workspace），用于 git 归因与上报文件路径归一化根；报告文件仍按工作目录解析；缺省 `workspace` |
 
 > v1.0.1 起 `report_dir` 重命名为 `report_path`。**旧名仍可用但不推荐**（新名缺省时自动兜底并打印弃用警告），将于下个 major 版本移除，请尽快迁移：
 >
@@ -77,7 +77,7 @@ jobs:
         run: |
           go test ./... -coverprofile=coverage.out
       - name: Upload UT coverage
-        uses: openlibing/upload-ut-action@v1.0.1
+        uses: openlibing/upload-ut-action@v1.0.3
         with:
           report_path: ./coverage.out
 ```
@@ -106,7 +106,7 @@ jobs:
         run: |
           go test ./... -coverprofile=coverage.out
       - name: Upload UT coverage
-        uses: openlibing/upload-ut-action@v1.0.2 # 按 GitHub 实际发布地址替换
+        uses: openlibing/upload-ut-action@v1.0.3 # 按 GitHub 实际发布地址替换
         with:
           report_path: ./coverage.out
 ```
@@ -236,7 +236,7 @@ jobs:
           ref: ${{ matrix.ref }}
 ```
 
-- `ref` 建议填报告对应的分支或 40 位 sha，这样 `commitId` 才准确。
+- 产物模式 `ref` 优先填**分支名**（平台按分支注册记录）；填 40 位 sha 时 `commitId` 准确，但 `branchName` 会上报该 sha，可能被平台判为非分支。
 - 报告链接需要鉴权时，在下载步骤自行带预签名/带时效链接；插件不接触下载凭证。
 
 ### GitHub 动态矩阵（改范围只动一个 JSON）

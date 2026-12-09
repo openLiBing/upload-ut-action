@@ -27512,9 +27512,12 @@ function resolveAttribution(params) {
   // ---- gitUrl / obsRepoName ----
   const inferredTargetUrl =
     multiRepo && gitRootIsTarget && isFullGitUrl(remoteUrl) ? extractCleanGitUrl(remoteUrl) : '';
-  const gitUrl = repositoryInput
+  // 与 resolvePlatformContext 的存量口径一致：上报 gitUrl 不带 `.git` 后缀，
+  // 避免同一仓在单仓/多仓模式落成两个不同的 gitUrl
+  const rawGitUrl = repositoryInput
     ? resolveGitUrl(repositoryInput, remoteUrl || platform.gitUrl, isGitHub)
     : inferredTargetUrl || extractCleanGitUrl(platform.gitUrl);
+  const gitUrl = rawGitUrl.replace(/\.git$/i, '');
   const obsRepoName = repositoryInput
     ? resolveObsRepoName(repositoryInput, platform.repoName)
     : inferredTargetUrl
@@ -27595,6 +27598,8 @@ module.exports = {
 
 "use strict";
 
+
+// 与 upload-sarif-action 的 src/utils 同源实现；改动需双仓同步（两仓行为需保持一致）。
 
 /**
  * ref（分支 / tag / commitId）归因到所属分支（与 code-metrics-action 的 branchResolver 同口径，瘦身版）。
@@ -28149,6 +28154,8 @@ module.exports = {
 
 "use strict";
 
+
+// 与 upload-sarif-action 的 src/utils 同源实现；改动需双仓同步（两仓行为需保持一致）。
 
 /**
  * 多仓归因派生纯函数（与姊妹仓 security-compilation-options-action 的 utils/repository 同口径）。

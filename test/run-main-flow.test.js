@@ -48,6 +48,9 @@ const { run } = require('../src/index');
 const ENV_KEYS = [
   'INPUT_REPORT_PATH',
   'INPUT_ENV_TYPE',
+  'INPUT_REPOSITORY',
+  'INPUT_REF',
+  'INPUT_PATH',
   'ATOMGIT_REPOSITORY_URL',
   'ATOMGIT_EVENT_NAME',
   'ATOMGIT_HEAD_REF',
@@ -76,7 +79,7 @@ const ENV_KEYS = [
  * @param {Object} options 执行选项
  * @param {Object} [options.uploadResult] 注入的 uploadAndNotify 桩返回值（undefined 保持默认桩无返回）
  * @param {Object} [options.env] 额外/覆盖的环境变量
- * @returns {Promise<{output: string, captured: Array}>} STEP_OUTPUT 文件内容与捕获到的调用
+ * @returns {Promise<{output: string, captured: Array, head: string}>} STEP_OUTPUT、捕获调用与工作区 HEAD
  */
 async function runAction({ uploadResult, env = {} } = {}) {
   const stepOutput = path.join(os.tmpdir(), `ut-step-output-${process.pid}-${Date.now()}.txt`);
@@ -88,6 +91,14 @@ async function runAction({ uploadResult, env = {} } = {}) {
     cwd: workspace,
     stdio: 'ignore'
   });
+  fs.writeFileSync(path.join(workspace, 'README.md'), 'e2e\n');
+  execFileSync('git', ['add', '.'], { cwd: workspace, stdio: 'ignore' });
+  execFileSync(
+    'git',
+    ['-c', 'user.email=e2e@example.com', '-c', 'user.name=e2e', 'commit', '-m', 'init'],
+    { cwd: workspace, stdio: 'ignore' }
+  );
+  const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: workspace, encoding: 'utf8' }).trim();
   const saved = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
   ObsUploader.uploadAndNotify = async (standardJson, meta, opts) => {
     captured.push({ standardJson, meta, opts });
@@ -112,7 +123,7 @@ async function runAction({ uploadResult, env = {} } = {}) {
 
     captured.length = 0;
     await run();
-    return { output: fs.readFileSync(stepOutput, 'utf-8'), captured };
+    return { output: fs.readFileSync(stepOutput, 'utf-8'), captured, head };
   } finally {
     ENV_KEYS.forEach((k) => {
       if (saved[k] === undefined) {
@@ -169,4 +180,17 @@ test('run() 受理响应缺结果链接（旧版后端）：仅告警降级，�
 
   assert.ok(!output.includes('report_url='), `旧版后端不应输出 report_url，实际: ${output}`);
   assert.ok(output.includes('result=success'), `链接缺失不影响 result=success，实际: ${output}`);
+});
+
+test('多仓源码模式：显式 repository/ref 时 commitId 取目标仓 HEAD', async () => {
+  const { captured: calls, head } = await runAction({
+    env: {
+      INPUT_REPOSITORY: 'https://gitcode.com/openlibing/upload-ut-action.git',
+      INPUT_REF: 'main',
+    },
+  });
+
+  assert.strictEqual(calls[0].standardJson.commitId, head);
+  assert.strictEqual(calls[0].standardJson.branchName, 'main');
+  assert.strictEqual(calls[0].standardJson.gitUrl, 'https://gitcode.com/openlibing/upload-ut-action');
 });

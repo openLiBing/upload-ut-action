@@ -1,5 +1,7 @@
 'use strict';
 
+// 与 upload-sarif-action 的 src/utils 同源实现；改动需双仓同步（两仓行为需保持一致）。
+
 /**
  * ref（分支 / tag / commitId）归因到所属分支（与 code-metrics-action 的 branchResolver 同口径，瘦身版）。
  *

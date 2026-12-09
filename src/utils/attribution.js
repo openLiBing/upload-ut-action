@@ -240,9 +240,12 @@ function resolveAttribution(params) {
   // ---- gitUrl / obsRepoName ----
   const inferredTargetUrl =
     multiRepo && gitRootIsTarget && isFullGitUrl(remoteUrl) ? extractCleanGitUrl(remoteUrl) : '';
-  const gitUrl = repositoryInput
+  // 与 resolvePlatformContext 的存量口径一致：上报 gitUrl 不带 `.git` 后缀，
+  // 避免同一仓在单仓/多仓模式落成两个不同的 gitUrl
+  const rawGitUrl = repositoryInput
     ? resolveGitUrl(repositoryInput, remoteUrl || platform.gitUrl, isGitHub)
     : inferredTargetUrl || extractCleanGitUrl(platform.gitUrl);
+  const gitUrl = rawGitUrl.replace(/\.git$/i, '');
   const obsRepoName = repositoryInput
     ? resolveObsRepoName(repositoryInput, platform.repoName)
     : inferredTargetUrl
