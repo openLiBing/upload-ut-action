@@ -275,9 +275,18 @@ async function run() {
         : process.env.ATOMGIT_REPOSITORY || process.env.GIT_REPOSITORY || ''
     }
   });
-  const { gitUrl, branchName, commitId, obsRepoName: repoName, obsOwner } = attribution;
+  const { gitUrl, branchName, commitId, obsRepoName: repoName, obsOwner, skipUploadReason } = attribution;
 
   console.log(`[INFO] 仓库: ${logSafe(gitUrl)}，分支: ${logSafe(branchName) || '(未识别)'}，流水线: ${logSafe(pipelineRunId) || 'manual'}`);
+
+  // tag / commitId / 非法或本地查不到的 ref：平台按分支登记扫描记录，这类 ref 无法归因到分支，
+  // 为避免把覆盖率挂到错误分支，本次仅扫描、跳过上报（与 code-metrics-action v1.0.7 同口径）。
+  if (skipUploadReason) {
+    console.log(`[WARN] 跳过上报：${logSafe(skipUploadReason)}`);
+    console.log('[INFO] 本次不执行 OBS 上传与回调，流水线结果按成功处理；如需上报请把 ref 改为分支名');
+    setOutput('result', 'success');
+    return;
+  }
 
   console.log('\n===== [1] 扫描报告 =====');
   const inputs = reportPath.split(',').map((s) => s.trim()).filter(Boolean);

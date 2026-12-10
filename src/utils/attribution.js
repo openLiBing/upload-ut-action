@@ -26,7 +26,8 @@ const {
   sameRepoIdentity,
   sanitizeRepoName
 } = require('./repository');
-const { isSafeRef, resolveBranchForRef, logBranchResolution, runGit, runGitNetwork } = require('./branchResolver');
+const { runGit, readRefInventory } = require('./gitRun');
+const { isCommitSha, needsInventory, planRefAttribution } = require('./refKind');
 
 const MAX_PATH_INPUT = 512;
 const MAX_GIT_SEARCH_DEPTH = 3;
@@ -212,7 +213,7 @@ function isFullSha(value) {
  * @param {boolean} params.isGitHub
  * @param {{gitUrl:string, branchName:string, commitId:string, repoName:string, repo:string}} params.platform
  * @param {Function} [params.run] 本地 git 执行器
- * @param {Function} [params.netRun] 网络类 git 执行器
+ * @param {Function} [params.netRun] 兼容保留：v1.0.7 口径下归因不再发起网络 git 调用
  */
 function resolveAttribution(params) {
   const inputs = params.inputs || {};
@@ -220,7 +221,6 @@ function resolveAttribution(params) {
   const isGitHub = Boolean(params.isGitHub);
   const platform = params.platform || {};
   const run = params.run || runGit;
-  const netRun = params.netRun || runGitNetwork;
 
   const repositoryInput = String(inputs.repository || '').trim();
   const refInput = String(inputs.ref || '').trim();
@@ -332,25 +332,21 @@ function resolveAttribution(params) {
   }
 
   // ---- branchName ----
-  // 只有 target / platform 两种关系下本地 git 才可信：target 走 HEAD 推断，
-  // platform（单仓）只在**显式 ref** 时解析——ref 缺省仍透传平台值，保证三输入缺省零回归。
+  // 与 code-metrics-action v1.0.7 同口径：`ref` 只接受分支名。
+  // tag / commitId / 非法 / 本地查不到的 ref 一律「仅扫描、跳过上报」，不再猜所属分支
+  // （同一提交可属于多个分支，浅克隆候选还不全，最坏要一次 fetch --unshallow）。
   let branchName = String(platform.branchName || '');
+  let skipUploadReason = '';
   if (refInput) {
-    if (!isSafeRef(refInput)) {
-      console.log(`[WARN] ref=${scrub(refInput)} 不是合法的 git 引用（含非法字符），已忽略解析，回落平台分支`);
-    } else if (gitRootRelation === 'target' || gitRootRelation === 'platform') {
-      const res = resolveBranchForRef(gitRoot, refInput, run, netRun);
-      logBranchResolution(refInput, res);
-      branchName = res.branch || String(platform.branchName || '');
-      if (res.branch === null) {
-        console.log(`[WARN] ref=${scrub(refInput)} 未能解析到所属分支，已回落平台分支 ${scrub(platform.branchName)}`);
-      }
+    const inventory = gitRoot && needsInventory(refInput) ? readRefInventory(gitRoot, run) : null;
+    const plan = planRefAttribution(refInput, inventory, platform.branchName);
+    branchName = plan.branchName;
+    skipUploadReason = plan.skipUploadReason;
+    if (skipUploadReason) {
+      console.log(`[WARN] ${scrub(skipUploadReason)}`);
     } else {
-      branchName = refInput;
-      console.log(`[branch] ref=${scrub(refInput)} 按声明值上报（扫描根非目标仓工作副本，跳过本地解析）`);
+      console.log(`[branch] ref=${scrub(refInput)} 上报为分支 ${scrub(branchName) || '(空)'}`);
     }
-  } else if (gitRootRelation === 'target') {
-    branchName = inferBranchFromGit(gitRoot, run, netRun, platform);
   }
 
   // ---- commitId ----
@@ -367,11 +363,11 @@ function resolveAttribution(params) {
     if (head) {
       commitId = head;
       commitSource = 'scan-root';
-    } else if (isFullSha(refInput)) {
+    } else if (isCommitSha(refInput)) {
       commitId = refInput.toLowerCase();
       commitSource = 'ref';
     }
-  } else if (isFullSha(refInput)) {
+  } else if (isCommitSha(refInput)) {
     // 无目标仓 HEAD 时，显式 sha 优先于平台事件 sha（单仓 / 产物模式口径一致）
     commitId = refInput.toLowerCase();
     commitSource = 'ref';
@@ -423,57 +419,13 @@ function resolveAttribution(params) {
     commitId,
     commitSource,
     obsRepoName,
-    obsOwner
+    obsOwner,
+    skipUploadReason
   };
-}
-
-
-/** 多仓模式缺省推断分支：分支名 → tag → 短 sha → 平台分支 */
-function inferBranchFromGit(gitRoot, run, netRun, platform) {
-  const fallback = String(platform.branchName || '');
-  let abbrev = '';
-  try {
-    abbrev = String(run(['rev-parse', '--abbrev-ref', 'HEAD'], gitRoot)).trim();
-  } catch (e) {
-    abbrev = '';
-  }
-  if (abbrev && abbrev !== 'HEAD') {
-    console.log(`[branch] 扫描根当前分支: ${scrub(abbrev)}`);
-    return abbrev;
-  }
-  let tag = '';
-  if (abbrev === 'HEAD') {
-    try {
-      tag = String(run(['describe', '--tags', '--exact-match'], gitRoot)).trim();
-    } catch (e) {
-      tag = '';
-    }
-  }
-  if (tag) {
-    const res = resolveBranchForRef(gitRoot, tag, run, netRun);
-    logBranchResolution(tag, res);
-    return res.branch || tag || fallback;
-  }
-  let shortSha = '';
-  try {
-    shortSha = String(run(['rev-parse', '--short', 'HEAD'], gitRoot)).trim();
-  } catch (e) {
-    shortSha = '';
-  }
-  if (shortSha) {
-    const res = resolveBranchForRef(gitRoot, shortSha, run, netRun);
-    logBranchResolution(shortSha, res);
-    if (res.branch) {
-      return res.branch;
-    }
-  }
-  console.log(`[branch] 扫描根为 detached HEAD 且无精确 tag，回落平台分支 ${scrub(fallback)}`);
-  return fallback;
 }
 
 module.exports = {
   resolveAttribution,
-  inferBranchFromGit,
   resolveScanRoot,
   findGitRoot,
   isWithinWorkspace,

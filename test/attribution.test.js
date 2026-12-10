@@ -111,7 +111,8 @@ test('repository 显式：gitUrl / OBS 仓名归因到目标仓，commitId 取�
       assert.equal(res.multiRepo, true);
       assert.equal(res.gitUrl, 'https://gitcode.com/openlibing/repo-a');
       assert.equal(res.obsRepoName, 'repo-a');
-      assert.equal(res.branchName, 'master');
+      // v1.0.7 口径：ref 缺省沿用平台分支，不再用扫描根本地分支推断
+      assert.equal(res.branchName, PLATFORM.branchName);
       assert.equal(res.commitId, 'target-head-sha');
       assert.equal(res.commitSource, 'scan-root');
     }
@@ -162,7 +163,7 @@ test('仅 path 显式不算多仓信号：branch / commitId 保持平台值', ()
   );
 });
 
-test('扫描根 remote 与平台仓不同 → 判定多仓并从 git 推断分支', () => {
+test('扫描根 remote 与平台仓不同 → 判定多仓，分支仍取平台值', () => {
   withWorkspace(
     (dir) => {
       fs.mkdirSync(path.join(dir, '.git'));
@@ -170,7 +171,6 @@ test('扫描根 remote 与平台仓不同 → 判定多仓并从 git 推断分�
     (dir) => {
       const run = makeRunner({
         'remote get-url origin': 'https://gitcode.com/openlibing/other.git',
-        'rev-parse --abbrev-ref HEAD': 'release/2026.11',
         'rev-parse HEAD': 'target-head'
       });
       const res = resolveAttribution({
@@ -182,7 +182,8 @@ test('扫描根 remote 与平台仓不同 → 判定多仓并从 git 推断分�
         netRun: makeRunner({})
       });
       assert.equal(res.multiRepo, true);
-      assert.equal(res.branchName, 'release/2026.11');
+      // 不传 ref 时不做本地分支推断（v1.0.7 口径）
+      assert.equal(res.branchName, PLATFORM.branchName);
       assert.equal(res.commitId, 'target-head');
       // 未传 repository 时，gitUrl / OBS 仓名同样从扫描根 remote 推断，保证四段归因一致
       assert.equal(res.gitUrl, 'https://gitcode.com/openlibing/other');
@@ -191,7 +192,7 @@ test('扫描根 remote 与平台仓不同 → 判定多仓并从 git 推断分�
   );
 });
 
-test('ref 显式（tag）：解析为所属分支后上报', () => {
+test('ref 显式（tag）：仅扫描、跳过上报并给出原因', () => {
   withWorkspace(
     (dir) => {
       fs.mkdirSync(path.join(dir, '.git'));
@@ -199,13 +200,7 @@ test('ref 显式（tag）：解析为所属分支后上报', () => {
     (dir) => {
       const run = makeRunner({
         'remote get-url origin': 'https://gitcode.com/openlibing/repo-a.git',
-        remote: 'origin',
-        'rev-parse --abbrev-ref --symbolic-full-name @{upstream}': new Error('no upstream'),
-        'rev-parse --verify --quiet refs/heads/v1.0.2': new Error('not a branch'),
-        'rev-parse --verify --quiet refs/remotes/origin/v1.0.2': new Error('not a remote branch'),
-        'rev-parse --verify --quiet v1.0.2^{commit}': 'c1',
-        'for-each-ref --contains c1 --format=%(refname) %(objectname) refs/remotes/': 'refs/remotes/origin/master c1',
-        'rev-parse --is-shallow-repository': 'false',
+        'for-each-ref --format=%(refname)': 'refs/heads/master\nrefs/tags/v1.0.2',
         'rev-parse HEAD': 'c1'
       });
       const res = resolveAttribution({
@@ -216,8 +211,9 @@ test('ref 显式（tag）：解析为所属分支后上报', () => {
         run,
         netRun: run
       });
-      assert.equal(res.branchName, 'master');
-      assert.equal(res.commitId, 'c1');
+      // 平台按分支登记记录，tag 无法归因到分支：保留原值展示 + 跳过上报
+      assert.equal(res.branchName, 'v1.0.2');
+      assert.match(res.skipUploadReason, /^ref=v1\.0\.2 指向 tag/);
     }
   );
 });
@@ -320,99 +316,6 @@ test('isFullSha 判定', () => {
   assert.equal(isFullSha(''), false);
 });
 
-test('多仓 mode：detached HEAD + 精确 tag 时解析为所属分支', () => {
-  withWorkspace(
-    (dir) => {
-      fs.mkdirSync(path.join(dir, '.git'));
-    },
-    (dir) => {
-      const run = makeRunner({
-        'remote get-url origin': 'https://gitcode.com/openlibing/other.git',
-        'rev-parse --abbrev-ref HEAD': 'HEAD',
-        'describe --tags --exact-match': 'v1.0.2',
-        remote: 'origin',
-        'rev-parse --abbrev-ref --symbolic-full-name @{upstream}': new Error('no upstream'),
-        'rev-parse --verify --quiet refs/heads/v1.0.2': new Error('not a branch'),
-        'rev-parse --verify --quiet refs/remotes/origin/v1.0.2': new Error('not a remote branch'),
-        'rev-parse --verify --quiet v1.0.2^{commit}': 'c1',
-        'for-each-ref --contains c1 --format=%(refname) %(objectname) refs/remotes/': 'refs/remotes/origin/master c1',
-        'rev-parse --is-shallow-repository': 'false',
-        'rev-parse HEAD': 'c1'
-      });
-      const res = resolveAttribution({
-        inputs: {},
-        workspace: dir,
-        isGitHub: false,
-        platform: PLATFORM,
-        run,
-        netRun: run
-      });
-      assert.equal(res.branchName, 'master');
-      assert.equal(res.commitId, 'c1');
-    }
-  );
-});
-
-test('多仓 mode：detached HEAD 无 tag 时用短 sha 解析所属分支', () => {
-  withWorkspace(
-    (dir) => {
-      fs.mkdirSync(path.join(dir, '.git'));
-    },
-    (dir) => {
-      const run = makeRunner({
-        'remote get-url origin': 'https://gitcode.com/openlibing/other.git',
-        'rev-parse --abbrev-ref HEAD': 'HEAD',
-        'describe --tags --exact-match': new Error('no tag'),
-        'rev-parse --short HEAD': '47730efd',
-        remote: 'origin',
-        'rev-parse --abbrev-ref --symbolic-full-name @{upstream}': new Error('no upstream'),
-        'rev-parse --verify --quiet refs/heads/47730efd': new Error('not a branch'),
-        'rev-parse --verify --quiet refs/remotes/origin/47730efd': new Error('not a remote branch'),
-        'rev-parse --verify --quiet 47730efd^{commit}': 'c9',
-        'for-each-ref --contains c9 --format=%(refname) %(objectname) refs/remotes/': 'refs/remotes/origin/dev c9',
-        'rev-parse --is-shallow-repository': 'false',
-        'rev-parse HEAD': 'c9'
-      });
-      const res = resolveAttribution({
-        inputs: {},
-        workspace: dir,
-        isGitHub: false,
-        platform: PLATFORM,
-        run,
-        netRun: run
-      });
-      assert.equal(res.branchName, 'dev');
-    }
-  );
-});
-
-test('多仓 mode：detached HEAD 且无法推断时回落平台分支', () => {
-  withWorkspace(
-    (dir) => {
-      fs.mkdirSync(path.join(dir, '.git'));
-    },
-    (dir) => {
-      const run = makeRunner({
-        'remote get-url origin': 'https://gitcode.com/openlibing/other.git',
-        'rev-parse --abbrev-ref HEAD': 'HEAD',
-        'describe --tags --exact-match': new Error('no tag'),
-        'rev-parse --short HEAD': new Error('no short sha'),
-        'rev-parse HEAD': new Error('no head')
-      });
-      const res = resolveAttribution({
-        inputs: {},
-        workspace: dir,
-        isGitHub: false,
-        platform: PLATFORM,
-        run,
-        netRun: run
-      });
-      assert.equal(res.branchName, PLATFORM.branchName);
-      assert.equal(res.commitId, PLATFORM.commitId);
-    }
-  );
-});
-
 test('path 超长直接报错', () => {
   withWorkspace(
     (dir) => {
@@ -478,7 +381,7 @@ test('path 指向文件时报错（不是目录）', () => {
   );
 });
 
-test('非法 ref：告警并回落平台分支，不进入解析', () => {
+test('非法 ref：跳过上报并给出原因（不回落平台分支）', () => {
   withWorkspace(
     (dir) => {
       fs.mkdirSync(path.join(dir, '.git'));
@@ -492,12 +395,13 @@ test('非法 ref：告警并回落平台分支，不进入解析', () => {
         run: makeRunner({ 'remote get-url origin': 'https://gitcode.com/openlibing/repo-a.git', 'rev-parse HEAD': 'h' }),
         netRun: makeRunner({})
       });
-      assert.equal(res.branchName, PLATFORM.branchName);
+      assert.equal(res.branchName, 'a..b');
+      assert.match(res.skipUploadReason, /不是合法的 git 分支名/);
     }
   );
 });
 
-test('ref 无法解析到分支且无默认分支：告警并回落平台分支', () => {
+test('本地查不到的 ref：判 unknown，跳过上报避免挂错分支', () => {
   withWorkspace(
     (dir) => {
       fs.mkdirSync(path.join(dir, '.git'));
@@ -505,30 +409,19 @@ test('ref 无法解析到分支且无默认分支：告警并回落平台分支'
     (dir) => {
       const run = makeRunner({
         'remote get-url origin': 'https://gitcode.com/openlibing/repo-a.git',
-        remote: 'origin',
-        'rev-parse --abbrev-ref --symbolic-full-name @{upstream}': new Error('no upstream'),
-        'rev-parse --verify --quiet refs/heads/c1': new Error('no branch'),
-        'rev-parse --verify --quiet refs/remotes/origin/c1': new Error('no remote branch'),
-        'rev-parse --verify --quiet c1^{commit}': 'c1',
-        'for-each-ref --contains c1 --format=%(refname) %(objectname) refs/remotes/': '',
-        'for-each-ref --contains c1 --format=%(refname) %(objectname) refs/heads/': '',
-        'rev-parse --is-shallow-repository': 'false',
-        'symbolic-ref --short refs/remotes/origin/HEAD': new Error('no symref'),
-        'ls-remote --symref origin HEAD': new Error('offline'),
-        'rev-parse --verify --quiet refs/heads/main': new Error('no main'),
-        'rev-parse --verify --quiet refs/heads/master': new Error('no master'),
-        'ls-remote --heads origin': new Error('offline'),
+        'for-each-ref --format=%(refname)': 'refs/heads/main',
         'rev-parse HEAD': 'c1'
       });
       const res = resolveAttribution({
-        inputs: { repository: 'https://gitcode.com/openlibing/repo-a.git', ref: 'c1' },
+        inputs: { repository: 'https://gitcode.com/openlibing/repo-a.git', ref: 'relase/1.0' },
         workspace: dir,
         isGitHub: false,
         platform: PLATFORM,
         run,
         netRun: run
       });
-      assert.equal(res.branchName, PLATFORM.branchName);
+      assert.equal(res.branchName, 'relase/1.0');
+      assert.match(res.skipUploadReason, /在本地未找到对应分支/);
     }
   );
 });
@@ -832,7 +725,7 @@ test('跨主机同名仓：host 不同不算目标仓工作副本，不借用其
   );
 });
 
-test('单仓模式显式 ref（tag）：按所属分支归因，commitId 仍取平台值', () => {
+test('单仓模式显式 ref（tag）：跳过上报，commitId 仍取平台值', () => {
   withWorkspace(
     (dir) => {
       fs.mkdirSync(path.join(dir, '.git'));
@@ -840,14 +733,7 @@ test('单仓模式显式 ref（tag）：按所属分支归因，commitId 仍取�
     (dir) => {
       const run = makeRunner({
         'remote get-url origin': PLATFORM.gitUrl,
-        remote: 'origin',
-        'rev-parse --abbrev-ref --symbolic-full-name @{upstream}': new Error('no upstream'),
-        'rev-parse --verify --quiet refs/heads/v1.0.2': new Error('not a branch'),
-        'rev-parse --verify --quiet refs/remotes/origin/v1.0.2': new Error('not a remote branch'),
-        'rev-parse --verify --quiet v1.0.2^{commit}': 'c1',
-        'for-each-ref --contains c1 --format=%(refname) %(objectname) refs/remotes/':
-          'refs/remotes/origin/master c1',
-        'rev-parse --is-shallow-repository': 'false'
+        'for-each-ref --format=%(refname)': 'refs/heads/main\nrefs/tags/v1.0.2'
       });
       const res = resolveAttribution({
         inputs: { ref: 'v1.0.2' },
@@ -858,8 +744,9 @@ test('单仓模式显式 ref（tag）：按所属分支归因，commitId 仍取�
         netRun: run
       });
       assert.equal(res.gitRootRelation, 'platform');
-      assert.equal(res.branchName, 'master');
+      assert.equal(res.branchName, 'v1.0.2');
       assert.equal(res.commitId, PLATFORM.commitId);
+      assert.match(res.skipUploadReason, /指向 tag/);
     }
   );
 });
@@ -993,7 +880,8 @@ test('未传 repository 但 remote ≠ 平台仓：推断为目标仓并告警�
       );
       assert.equal(result.gitRootRelation, 'target');
       assert.equal(result.obsOwner, 'openlibing-test');
-      assert.equal(result.branchName, 'main');
+      // 不传 ref 时分支取平台值（v1.0.7 口径，不再从扫描根推断）
+      assert.equal(result.branchName, PLATFORM.branchName);
       assert.ok(logs.some((line) => line.includes('未传 repository')));
     }
   );

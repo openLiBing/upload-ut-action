@@ -213,3 +213,18 @@ test('显式 repository 指向平台仓自身：按单仓口径，commitId 仍�
   // 单仓口径不追加 owner 段，对象键与改造前一致
   assert.strictEqual(calls[0].meta.owner, '');
 });
+
+test('显式 ref 为 commitId：仅扫描、跳过上报（不调用 OBS/回调）', async () => {
+  const sha = '47730efd5742287fdc25d9d3b0a1839cb6951f07';
+  const logs = [];
+  const original = console.log;
+  console.log = (...items) => logs.push(items.map((item) => String(item)).join(' '));
+  try {
+    const { output, captured: calls } = await runAction({ env: { INPUT_REF: sha } });
+    assert.strictEqual(calls.length, 0, '跳过上报时不应调用 uploadAndNotify');
+    assert.ok(output.includes('result=success'), `跳过上报仍应按成功退出，实际：${output}`);
+    assert.ok(logs.some((line) => line.includes('跳过上报')), '应输出跳过原因');
+  } finally {
+    console.log = original;
+  }
+});
