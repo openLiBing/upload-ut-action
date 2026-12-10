@@ -998,3 +998,115 @@ test('未传 repository 但 remote ≠ 平台仓：推断为目标仓并告警�
     }
   );
 });
+
+test('显式 repository 指向平台仓但扫描根是别的仓：仍判 other，不借用其 git 解析', () => {
+  withWorkspace(
+    (dir) => {
+      fs.mkdirSync(path.join(dir, '.git'));
+    },
+    (dir) => {
+      const run = makeRunner({ 'remote get-url origin': 'https://gitcode.com/openlibing/ci-repo.git' });
+      const { result, logs } = captureLogs(() =>
+        resolveAttribution({
+          inputs: { repository: PLATFORM.gitUrl, ref: 'release/1.0' },
+          workspace: dir,
+          isGitHub: false,
+          platform: PLATFORM,
+          run,
+          netRun: makeRunner({})
+        })
+      );
+      assert.equal(result.gitRootRelation, 'other');
+      // 按声明值上报，不做本地解析
+      assert.equal(result.branchName, 'release/1.0');
+      assert.ok(logs.some((line) => line.includes('不是目标仓工作副本')));
+    }
+  );
+});
+
+test('显式 repository 指向平台仓自身且 remote 不可读：按单仓口径且不误报「未传 ref」', () => {
+  withWorkspace(
+    (dir) => {
+      fs.mkdirSync(path.join(dir, '.git'));
+    },
+    (dir) => {
+      const run = makeRunner({ 'remote get-url origin': new Error('no remote') });
+      const { result, logs } = captureLogs(() =>
+        resolveAttribution({
+          inputs: { repository: PLATFORM.gitUrl },
+          workspace: dir,
+          isGitHub: false,
+          platform: PLATFORM,
+          run,
+          netRun: makeRunner({})
+        })
+      );
+      assert.equal(result.gitRootRelation, 'platform');
+      assert.equal(result.commitId, PLATFORM.commitId);
+      assert.equal(logs.some((line) => line.includes('未传 ref')), false);
+    }
+  );
+});
+
+test('平台仓名缺失（platform.repo 为空）：显式 repository 退化按扫描根身份判定', () => {
+  withWorkspace(
+    (dir) => {
+      fs.mkdirSync(path.join(dir, '.git'));
+    },
+    (dir) => {
+      const res = resolveAttribution({
+        inputs: { repository: 'https://gitcode.com/openlibing/repo-a.git' },
+        workspace: dir,
+        isGitHub: false,
+        platform: { ...PLATFORM, repo: '' },
+        run: makeRunner({
+          'remote get-url origin': 'https://gitcode.com/openlibing/repo-a.git',
+          'rev-parse HEAD': 'target-head'
+        }),
+        netRun: makeRunner({})
+      });
+      // 无平台仓可比较：remote 与目标仓一致 → target
+      assert.equal(res.gitRootRelation, 'target');
+      assert.equal(res.commitId, 'target-head');
+    }
+  );
+});
+
+test('平台 gitUrl 为空：host 兜底取平台默认域名', () => {
+  withWorkspace(
+    (dir) => {
+      fs.mkdirSync(path.join(dir, '.git'));
+    },
+    (dir) => {
+      const res = resolveAttribution({
+        inputs: { repository: 'github-only/repo-a' },
+        workspace: dir,
+        isGitHub: true,
+        platform: { gitUrl: '', branchName: 'ci-main', commitId: 'ci-sha', repoName: 'ci', repo: 'openlibing/ci' },
+        run: makeRunner({ 'remote get-url origin': new Error('no remote') }),
+        netRun: makeRunner({})
+      });
+      // 短写 host 兜底为 github.com
+      assert.equal(res.gitUrl, 'https://github.com/github-only/repo-a');
+    }
+  );
+});
+
+test('单仓平台仓名原样沿用（不额外折叠连字符），保证对象键与改造前一致', () => {
+  withWorkspace(
+    (dir) => {
+      fs.mkdirSync(path.join(dir, '.git'));
+    },
+    (dir) => {
+      const res = resolveAttribution({
+        inputs: {},
+        workspace: dir,
+        isGitHub: false,
+        platform: { ...PLATFORM, repoName: 'a--b' },
+        run: makeRunner({ 'remote get-url origin': PLATFORM.gitUrl }),
+        netRun: makeRunner({})
+      });
+      assert.equal(res.obsRepoName, 'a--b');
+    }
+  );
+});

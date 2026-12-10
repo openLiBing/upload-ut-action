@@ -107,12 +107,12 @@ function sanitizeKeySegment(value, fallback) {
 }
 
 /**
- * 构建 OBS 对象 Key：ut-coverage-action/{repoName}[/{owner}]/{yyyyMMdd}.{HH}/{runId|manual}/ut-coverage.json
+ * 构建 OBS 对象 Key：ut-coverage-action/{repoName}/{yyyyMMdd}.{HH}/{runId|manual}[/{owner}]/ut-coverage.json
  *
- * owner 段仅在多仓模式追加：不同 owner 的同名仓在同一次矩阵运行里会算出相同的仓名 / 时间片 / runId /
- * 文件名（对象名固定 ut-coverage.json），不加该段就会写入同一个对象键（后写覆盖先写，两次回调拿到同一份
- * 结果）。coderepo 只校验桶名 + `ut-coverage-action/` 前缀、不解析键内仓库段，故新增段安全；
- * 单仓模式不追加，键格式与 v1.0.2 逐字符一致。
+ * owner 段仅在多仓模式追加（紧跟 runId）：不同 owner 的同名仓在同一次矩阵运行里会算出相同的仓名 /
+ * 时间片 / runId / 文件名（对象名固定 ut-coverage.json），不加该段就会写入同一个对象键（后写覆盖先写，
+ * 两次回调拿到同一份结果）。coderepo 只校验桶名 + `ut-coverage-action/` 前缀、不解析键内仓库段，
+ * 故新增段安全；单仓模式不追加，键格式与 v1.0.2 逐字符一致。
  */
 function buildObsKey(repoName, runId, date = new Date(), owner) {
   const name = sanitizeKeySegment(repoName, 'unknown-repo');

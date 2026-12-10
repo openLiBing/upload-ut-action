@@ -514,7 +514,9 @@ test('浅克隆且 ref 对象缺失：先补历史再重试解析，成功归因
     }
     throw new Error(`unexpected: ${key}`);
   };
+  const netCalls = [];
   const netRun = (args) => {
+    netCalls.push(args);
     if (args[0] === 'fetch') {
       return '';
     }
@@ -524,6 +526,50 @@ test('浅克隆且 ref 对象缺失：先补历史再重试解析，成功归因
   const res = resolveBranchForRef('/tmp/repo', 'v1.0.2', run, netRun, 'main');
   assert.equal(revParseCalls, 2, '补历史前失败一次、补历史后应重试一次');
   assert.equal(res.branch, 'main');
+  // tag 形态必须带 --tags，否则补完历史仍无 refs/tags/*
+  assert.deepEqual(netCalls[0], ['fetch', '--unshallow', '--tags', '--no-write-fetch-head', 'origin']);
+});
+
+test('浅克隆补历史：ref 为 40 位 sha 时不带 --tags', () => {
+  const sha = '47730efd5742287fdc25d9d3b0a1839cb6951f07';
+  let revParseCalls = 0;
+  const base = {
+    remote: 'origin',
+    'remote get-url origin': 'https://gitcode.com/o/r.git',
+    'rev-parse --abbrev-ref --symbolic-full-name @{upstream}': new Error('no upstream'),
+    'rev-parse --is-shallow-repository': 'true',
+    'for-each-ref --contains c1 --format=%(refname) %(objectname) refs/remotes/':
+      'refs/remotes/origin/main c1'
+  };
+  const run = (args) => {
+    const key = args.join(' ');
+    if (key === `rev-parse --verify --quiet ${sha}^{commit}`) {
+      revParseCalls += 1;
+      if (revParseCalls === 1) {
+        throw new Error('missing object');
+      }
+      return 'c1';
+    }
+    if (Object.prototype.hasOwnProperty.call(base, key)) {
+      const value = base[key];
+      if (value instanceof Error) {
+        throw value;
+      }
+      return value;
+    }
+    throw new Error(`unexpected: ${key}`);
+  };
+  const netCalls = [];
+  const netRun = (args) => {
+    netCalls.push(args);
+    if (args[0] === 'fetch') {
+      return '';
+    }
+    throw new Error(`unexpected net: ${args.join(' ')}`);
+  };
+
+  resolveBranchForRef('/tmp/repo', sha, run, netRun, 'main');
+  assert.deepEqual(netCalls[0], ['fetch', '--unshallow', '--no-tags', '--no-write-fetch-head', 'origin']);
 });
 
 test('浅克隆补历史失败：告警后按无法解析回落默认分支，不抛错', () => {
