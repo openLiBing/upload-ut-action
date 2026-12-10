@@ -256,7 +256,7 @@ async function run() {
         : process.env.ATOMGIT_REPOSITORY || process.env.GIT_REPOSITORY || ''
     }
   });
-  const { gitUrl, branchName, commitId, obsRepoName: repoName } = attribution;
+  const { gitUrl, branchName, commitId, obsRepoName: repoName, obsOwner } = attribution;
 
   console.log('===== upload-ut-action 启动 =====');
   console.log(`[INFO] 运行平台: ${platform.isGithub ? 'GitHub Actions' : 'GitCode Actions'}`);
@@ -320,7 +320,7 @@ async function run() {
   try {
     notifyResult = await ObsUploader.uploadAndNotify(
       standardJson,
-      { repoName, pipelineRunId, gitUrl, branchName },
+      { repoName, pipelineRunId, gitUrl, branchName, owner: obsOwner },
       { envType }
     );
   } catch (err) {

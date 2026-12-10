@@ -485,3 +485,109 @@ test('execGit：输出超限（ENOBUFS）抛出明确错误', () => {
   }
   assert.throws(() => mod.execGit(['--version'], {}), /字节上限/);
 });
+
+test('浅克隆且 ref 对象缺失：先补历史再重试解析，成功归因到所属分支', () => {
+  let revParseCalls = 0;
+  const base = {
+    remote: 'origin',
+    'remote get-url origin': 'https://gitcode.com/o/r.git',
+    'rev-parse --abbrev-ref --symbolic-full-name @{upstream}': new Error('no upstream'),
+    'rev-parse --is-shallow-repository': 'true',
+    'for-each-ref --contains c1 --format=%(refname) %(objectname) refs/remotes/':
+      'refs/remotes/origin/main c1'
+  };
+  const run = (args) => {
+    const key = args.join(' ');
+    if (key === 'rev-parse --verify --quiet v1.0.2^{commit}') {
+      revParseCalls += 1;
+      if (revParseCalls === 1) {
+        throw new Error('missing object in shallow clone');
+      }
+      return 'c1';
+    }
+    if (Object.prototype.hasOwnProperty.call(base, key)) {
+      const value = base[key];
+      if (value instanceof Error) {
+        throw value;
+      }
+      return value;
+    }
+    throw new Error(`unexpected: ${key}`);
+  };
+  const netRun = (args) => {
+    if (args[0] === 'fetch') {
+      return '';
+    }
+    throw new Error(`unexpected net: ${args.join(' ')}`);
+  };
+
+  const res = resolveBranchForRef('/tmp/repo', 'v1.0.2', run, netRun, 'main');
+  assert.equal(revParseCalls, 2, '补历史前失败一次、补历史后应重试一次');
+  assert.equal(res.branch, 'main');
+});
+
+test('浅克隆补历史失败：告警后按无法解析回落默认分支，不抛错', () => {
+  const base = {
+    remote: 'origin',
+    'remote get-url origin': 'https://gitcode.com/o/r.git',
+    'rev-parse --abbrev-ref --symbolic-full-name @{upstream}': new Error('no upstream'),
+    'rev-parse --is-shallow-repository': 'true'
+  };
+  const run = (args) => {
+    const key = args.join(' ');
+    if (key === 'rev-parse --verify --quiet v1.0.2^{commit}') {
+      throw new Error('missing object');
+    }
+    if (Object.prototype.hasOwnProperty.call(base, key)) {
+      const value = base[key];
+      if (value instanceof Error) {
+        throw value;
+      }
+      return value;
+    }
+    throw new Error(`unexpected: ${key}`);
+  };
+  const netRun = (args) => {
+    if (args[0] === 'fetch') {
+      throw new Error('network down');
+    }
+    throw new Error(`unexpected net: ${args.join(' ')}`);
+  };
+
+  const res = resolveBranchForRef('/tmp/repo', 'v1.0.2', run, netRun, 'main');
+  assert.equal(res.branch, 'main');
+  assert.equal(res.source, 'fallback-default');
+});
+
+test('浅克隆补历史成功但重试仍解析不到：按无法解析回落默认分支', () => {
+  const base = {
+    remote: 'origin',
+    'remote get-url origin': 'https://gitcode.com/o/r.git',
+    'rev-parse --abbrev-ref --symbolic-full-name @{upstream}': new Error('no upstream'),
+    'rev-parse --is-shallow-repository': 'true'
+  };
+  const run = (args) => {
+    const key = args.join(' ');
+    if (key === 'rev-parse --verify --quiet v1.0.2^{commit}') {
+      throw new Error('still missing after unshallow');
+    }
+    if (Object.prototype.hasOwnProperty.call(base, key)) {
+      const value = base[key];
+      if (value instanceof Error) {
+        throw value;
+      }
+      return value;
+    }
+    throw new Error(`unexpected: ${key}`);
+  };
+  const netRun = (args) => {
+    if (args[0] === 'fetch') {
+      return '';
+    }
+    throw new Error(`unexpected net: ${args.join(' ')}`);
+  };
+
+  const res = resolveBranchForRef('/tmp/repo', 'v1.0.2', run, netRun, 'main');
+  assert.equal(res.branch, 'main');
+  assert.equal(res.source, 'fallback-default');
+});

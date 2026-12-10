@@ -434,6 +434,24 @@ function resolveBranchForRef(gitCwd, ref, run = runGit, netRun = runGitNetwork, 
     commit = '';
   }
   if (!commit) {
+    // 浅克隆下 ref 指向的对象可能尚未 fetch 到本地：先补历史再重试一次，
+    // 否则「补历史」永远走不到（rev-parse 失败即提前 return），tag / 单一提交归因必然退化为默认分支。
+    if (isShallowRepository(gitCwd, run)) {
+      const deepened = deepenHistory(gitCwd, netRun, remote);
+      if (!deepened.ok) {
+        console.log(
+          `[branch] 浅克隆补历史失败（fetch --unshallow）：${scrub(deepened.error || '未知错误')}；按无法解析处理`
+        );
+      } else {
+        try {
+          commit = String(run(['rev-parse', '--verify', '--quiet', `${value}^{commit}`], gitCwd)).trim();
+        } catch (e) {
+          commit = '';
+        }
+      }
+    }
+  }
+  if (!commit) {
     return failOrFallback('ref 无法解析为提交');
   }
   const containingArgs = ['for-each-ref', '--contains', commit, '--format=%(refname) %(objectname)'];

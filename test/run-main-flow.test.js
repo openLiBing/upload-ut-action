@@ -81,13 +81,13 @@ const ENV_KEYS = [
  * @param {Object} [options.env] 额外/覆盖的环境变量
  * @returns {Promise<{output: string, captured: Array, head: string}>} STEP_OUTPUT、捕获调用与工作区 HEAD
  */
-async function runAction({ uploadResult, env = {} } = {}) {
+async function runAction({ uploadResult, env = {}, remoteUrl = 'https://gitcode.com/openlibing/upload-ut-action.git' } = {}) {
   const stepOutput = path.join(os.tmpdir(), `ut-step-output-${process.pid}-${Date.now()}.txt`);
-  // 隔离工作区：模拟 CI 里 checkout 的就是平台仓（remote 与平台仓一致），
-  // 避免宿主仓库 remote（fork）触发多仓推断而改变 commitId
+  // 隔离工作区：默认模拟 CI 里 checkout 的就是平台仓（remote 与平台仓一致），
+  // 避免宿主仓库 remote（fork）触发多仓推断而改变 commitId；多仓用例可传 remoteUrl 覆盖。
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'ut-ws-'));
   execFileSync('git', ['init', '-b', 'main'], { cwd: workspace, stdio: 'ignore' });
-  execFileSync('git', ['remote', 'add', 'origin', 'https://gitcode.com/openlibing/upload-ut-action.git'], {
+  execFileSync('git', ['remote', 'add', 'origin', remoteUrl], {
     cwd: workspace,
     stdio: 'ignore'
   });
@@ -182,15 +182,34 @@ test('run() 受理响应缺结果链接（旧版后端）：仅告警降级，�
   assert.ok(output.includes('result=success'), `链接缺失不影响 result=success，实际: ${output}`);
 });
 
-test('多仓源码模式：显式 repository/ref 时 commitId 取目标仓 HEAD', async () => {
+test('多仓源码模式：repository 与扫描根 remote 一致时 commitId 取目标仓 HEAD', async () => {
+  const target = 'https://gitcode.com/openlibing/repo-a.git';
   const { captured: calls, head } = await runAction({
+    remoteUrl: target,
     env: {
-      INPUT_REPOSITORY: 'https://gitcode.com/openlibing/upload-ut-action.git',
-      INPUT_REF: 'main',
-    },
+      INPUT_REPOSITORY: target,
+      INPUT_REF: 'main'
+    }
   });
 
   assert.strictEqual(calls[0].standardJson.commitId, head);
   assert.strictEqual(calls[0].standardJson.branchName, 'main');
-  assert.strictEqual(calls[0].standardJson.gitUrl, 'https://gitcode.com/openlibing/upload-ut-action');
+  assert.strictEqual(calls[0].standardJson.gitUrl, 'https://gitcode.com/openlibing/repo-a');
+  // 多仓模式：OBS 键需要 owner 段区分同名仓
+  assert.strictEqual(calls[0].meta.owner, 'openlibing');
+});
+
+test('显式 repository 指向平台仓自身：按单仓口径，commitId 仍取平台触发 sha', async () => {
+  const { captured: calls } = await runAction({
+    env: {
+      INPUT_REPOSITORY: 'https://gitcode.com/openlibing/upload-ut-action.git',
+      INPUT_REF: 'main'
+    }
+  });
+
+  // PR/MR 事件下本地 HEAD 可能是合并提交，不能拿它覆盖平台源分支 sha
+  assert.strictEqual(calls[0].standardJson.commitId, 'abc123def');
+  assert.strictEqual(calls[0].standardJson.branchName, 'main');
+  // 单仓口径不追加 owner 段，对象键与改造前一致
+  assert.strictEqual(calls[0].meta.owner, '');
 });
