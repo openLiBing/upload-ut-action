@@ -279,15 +279,6 @@ async function run() {
 
   console.log(`[INFO] 仓库: ${logSafe(gitUrl)}，分支: ${logSafe(branchName) || '(未识别)'}，流水线: ${logSafe(pipelineRunId) || 'manual'}`);
 
-  // tag / commitId / 非法或本地查不到的 ref：平台按分支登记扫描记录，这类 ref 无法归因到分支，
-  // 为避免把覆盖率挂到错误分支，本次仅扫描、跳过上报（与 code-metrics-action v1.0.7 同口径）。
-  if (skipUploadReason) {
-    console.log(`[WARN] 跳过上报：${logSafe(skipUploadReason)}`);
-    console.log('[INFO] 本次不执行 OBS 上传与回调，流水线结果按成功处理；如需上报请把 ref 改为分支名');
-    setOutput('result', 'success');
-    return;
-  }
-
   console.log('\n===== [1] 扫描报告 =====');
   const inputs = reportPath.split(',').map((s) => s.trim()).filter(Boolean);
   const reports = ReportScanner.scan(inputs);
@@ -332,6 +323,18 @@ async function run() {
     );
   console.log(`[OK] 标准 JSON 组装完成: lineCoverage=${standardJson.lineCoverage}%, fileDetails=${standardJson.fileDetails.length}`);
   console.log(`[INFO] 可缺省指标: ${['branchCoverage', 'methodCoverage', 'classCoverage'].filter((k) => standardJson[k] != null).join(', ') || '无'}`);
+
+  // tag / commitId / 非法或本地查不到的 ref：平台按分支登记扫描记录，这类 ref 无法归因到分支。
+  // 为避免把覆盖率挂到错误分支，本次**完成扫描与汇总**后跳过 OBS 上传与回调（与 code-metrics-action v1.0.7 同口径）。
+  if (skipUploadReason) {
+    console.log(`[WARN] 跳过上报：${logSafe(skipUploadReason)}`);
+    console.log(
+      `[INFO] 扫描已完成（lineCoverage=${standardJson.lineCoverage}%，files=${standardJson.fileDetails.length}），` +
+        '本次不执行 OBS 上传与回调；如需上报请把 ref 改为分支名'
+    );
+    setOutput('result', 'success');
+    return;
+  }
 
   console.log('\n===== [3] OIDC 换证 + OBS 上传 + APIG 回调 =====');
   let notifyResult;
