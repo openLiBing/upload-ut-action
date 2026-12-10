@@ -42,7 +42,7 @@ inputs:
       validation:
         required_message: ""
   ref:
-    description: "目标仓引用（可选，与 checkout 参数同名），只接受分支名（含 origin/x、refs/heads/x 写法，按本地 for-each-ref 清单归一，零网络）。tag / 40 位 commitId / 含非法字符 / 本地查不到的分支 → 本次仅执行扫描并跳过上报（不执行 OBS 上传与回调），日志给出原因，如需上报请改用分支名。缺省时沿用平台上下文分支（与 v1.0.2 一致）。与 code-metrics-action v1.0.7 同口径：同一提交可属于多个分支，不猜所属分支"
+    description: "目标仓引用（可选，与 checkout 参数同名），只接受分支名（含 origin/x、refs/heads/x 写法）。有目标仓工作副本时按本地 for-each-ref 清单归一后上报（零网络）；产物模式无目标仓工作副本时无法校验，按分支名 best-effort 上报并告警。tag / 40 位 commitId / 含非法字符 / 有工作副本但本地查不到的分支 → 本次仅执行扫描并跳过上报（不执行 OBS 上传与回调），日志给出原因。缺省时沿用平台上下文分支（与 v1.0.2 一致）。与 code-metrics-action v1.0.7 同口径：同一提交可属于多个分支，不猜所属分支"
     required: false
     default: ""
     layout:

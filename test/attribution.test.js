@@ -426,6 +426,64 @@ test('本地查不到的 ref：判 unknown，跳过上报避免挂错分支', ()
   );
 });
 
+test('产物模式（扫描根非目标仓）：不拿 CI 仓清单判定，目标仓分支按 best-effort 上报并告警', () => {
+  withWorkspace(
+    (dir) => {
+      fs.mkdirSync(path.join(dir, '.git'));
+    },
+    (dir) => {
+      // CI 仓清单里没有目标仓独有的 feature/only-in-target
+      const run = makeRunner({
+        'remote get-url origin': 'https://gitcode.com/openlibing/ci.git',
+        'for-each-ref --format=%(refname)': 'refs/heads/ci-main'
+      });
+      const { result, logs } = captureLogs(() =>
+        resolveAttribution({
+          inputs: {
+            repository: 'https://gitcode.com/openlibing/target.git',
+            ref: 'feature/only-in-target'
+          },
+          workspace: dir,
+          isGitHub: false,
+          platform: PLATFORM,
+          run,
+          netRun: run
+        })
+      );
+      assert.equal(result.gitRootRelation, 'other');
+      assert.equal(result.branchName, 'feature/only-in-target');
+      assert.equal(result.skipUploadReason, '');
+      assert.ok(logs.some((line) => line.includes('best-effort')));
+      assert.ok(logs.some((line) => line.includes('扫描根不是目标仓工作副本')));
+    }
+  );
+});
+
+test('有目标仓工作副本但清单读取失败：按分支名 best-effort 并告警', () => {
+  withWorkspace(
+    (dir) => {
+      fs.mkdirSync(path.join(dir, '.git'));
+    },
+    (dir) => {
+      const run = makeRunner({ 'remote get-url origin': PLATFORM.gitUrl });
+      const { result, logs } = captureLogs(() =>
+        resolveAttribution({
+          inputs: { ref: 'feature/x' },
+          workspace: dir,
+          isGitHub: false,
+          platform: PLATFORM,
+          run,
+          netRun: run
+        })
+      );
+      assert.equal(result.gitRootRelation, 'platform');
+      assert.equal(result.branchName, 'feature/x');
+      assert.equal(result.skipUploadReason, '');
+      assert.ok(logs.some((line) => line.includes('读取目标仓 ref 清单失败')));
+    }
+  );
+});
+
 test('多仓 mode：git 分支采集失败时回落平台分支', () => {
   withWorkspace(
     (dir) => {

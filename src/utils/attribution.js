@@ -333,12 +333,16 @@ function resolveAttribution(params) {
 
   // ---- branchName ----
   // 与 code-metrics-action v1.0.7 同口径：`ref` 只接受分支名。
-  // tag / commitId / 非法 / 本地查不到的 ref 一律「仅扫描、跳过上报」，不再猜所属分支
-  // （同一提交可属于多个分支，浅克隆候选还不全，最坏要一次 fetch --unshallow）。
+  // 只有在扫描根确实是「本次上报的仓」（target / platform）时，本地 ref 清单才可信；
+  // 产物模式（other）或没有工作副本（none）时清单属于别的仓（如 CI 仓），不能用来判定目标仓的分支，
+  // 否则目标仓独有的合法分支会被误判 unknown 而静默跳过。此时退化为「按分支名 best-effort 上报」并告警。
   let branchName = String(platform.branchName || '');
   let skipUploadReason = '';
   if (refInput) {
-    const inventory = gitRoot && needsInventory(refInput) ? readRefInventory(gitRoot, run) : null;
+    const inventoryTrusted =
+      Boolean(gitRoot) && (gitRootRelation === 'target' || gitRootRelation === 'platform');
+    const inventory =
+      inventoryTrusted && needsInventory(refInput) ? readRefInventory(gitRoot, run) : null;
     const plan = planRefAttribution(refInput, inventory, platform.branchName);
     branchName = plan.branchName;
     skipUploadReason = plan.skipUploadReason;
@@ -346,6 +350,14 @@ function resolveAttribution(params) {
       console.log(`[WARN] ${scrub(skipUploadReason)}`);
     } else {
       console.log(`[branch] ref=${scrub(refInput)} 上报为分支 ${scrub(branchName) || '(空)'}`);
+      // 分支形态但本地无清单可核对：明确告知未校验，避免读者以为是「已确认存在」
+      if (!inventory && needsInventory(refInput)) {
+        console.log(
+          `[WARN] 未能本地校验 ref=${scrub(refInput)}（` +
+            (inventoryTrusted ? '读取目标仓 ref 清单失败' : '扫描根不是目标仓工作副本') +
+            '），按分支名 best-effort 上报'
+        );
+      }
     }
   }
 
