@@ -281,9 +281,28 @@ async function run() {
 
   console.log('\n===== [1] 扫描报告 =====');
   const inputs = reportPath.split(',').map((s) => s.trim()).filter(Boolean);
-  const reports = ReportScanner.scan(inputs);
+  // report_path 的相对路径优先按工作目录解析；未命中时再按扫描根（path）解析——
+  // 多仓/源码模式常把目标仓检出到 workspace 子目录（path: repos/x），报告路径相对扫描根，
+  // 而 runner 的 cwd 始终是 workspace 根，缺这层回退会静默找不到报告。
+  const scanRoot = attribution.scanRoot;
+  const resolvedInputs = inputs.map((item) => {
+    if (path.isAbsolute(item)) {
+      return item;
+    }
+    if (fs.existsSync(path.resolve(item))) {
+      return item;
+    }
+    const underRoot = path.resolve(scanRoot, item);
+    if (fs.existsSync(underRoot)) {
+      console.log(`[INFO] report_path 相对路径按扫描根解析: ${item} -> ${underRoot}`);
+      return underRoot;
+    }
+    return item;
+  });
+  const reports = ReportScanner.scan(resolvedInputs);
   if (reports.length === 0) {
     console.log('[WARN] 未识别到任何覆盖率报告（支持 jacoco.xml / coverage.json / coverage.out / .gcov / lcov / coverage-final.json / llvm-cov export）');
+    console.log(`[INFO] 已尝试：工作目录 ${logSafe(process.cwd())}、扫描根 ${logSafe(scanRoot)}`);
     console.log('[INFO] 常见原因：测试阶段未生成报告，或报告格式不在支持列表内');
     setOutput('result', 'success');
     return;

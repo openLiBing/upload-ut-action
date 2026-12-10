@@ -81,7 +81,7 @@ const ENV_KEYS = [
  * @param {Object} [options.env] 额外/覆盖的环境变量
  * @returns {Promise<{output: string, captured: Array, head: string}>} STEP_OUTPUT、捕获调用与工作区 HEAD
  */
-async function runAction({ uploadResult, env = {}, remoteUrl = 'https://gitcode.com/openlibing/upload-ut-action.git' } = {}) {
+async function runAction({ uploadResult, env = {}, remoteUrl = 'https://gitcode.com/openlibing/upload-ut-action.git', prepare } = {}) {
   const stepOutput = path.join(os.tmpdir(), `ut-step-output-${process.pid}-${Date.now()}.txt`);
   // 隔离工作区：默认模拟 CI 里 checkout 的就是平台仓（remote 与平台仓一致），
   // 避免宿主仓库 remote（fork）触发多仓推断而改变 commitId；多仓用例可传 remoteUrl 覆盖。
@@ -99,6 +99,10 @@ async function runAction({ uploadResult, env = {}, remoteUrl = 'https://gitcode.
     { cwd: workspace, stdio: 'ignore' }
   );
   const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: workspace, encoding: 'utf8' }).trim();
+  // 用例可在工作区里准备额外文件（如子目录扫描根下的报告）
+  if (typeof prepare === 'function') {
+    prepare(workspace);
+  }
   const saved = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
   ObsUploader.uploadAndNotify = async (standardJson, meta, opts) => {
     captured.push({ standardJson, meta, opts });
@@ -214,6 +218,23 @@ test('显式 repository 指向平台仓自身：按单仓口径，commitId 仍�
   assert.strictEqual(calls[0].meta.owner, '');
 });
 
+test('path 指向子目录 + report_path 相对路径：按扫描根回退解析并正常上报', async () => {
+  const { captured: calls, output } = await runAction({
+    env: {
+      INPUT_PATH: 'sub',
+      INPUT_REPORT_PATH: 'coverage.json'
+    },
+    prepare: (workspace) => {
+      const sub = path.join(workspace, 'sub');
+      fs.mkdirSync(sub, { recursive: true });
+      fs.copyFileSync(path.join(__dirname, 'fixtures', 'coverage.json'), path.join(sub, 'coverage.json'));
+    }
+  });
+
+  assert.strictEqual(calls.length, 1, `应完成扫描并上报，实际输出：${output}`);
+  assert.ok(calls[0].standardJson.lineCoverage >= 0);
+});
+
 test('显式 ref 为 commitId：完成扫描后跳过上报（不调用 OBS/回调）', async () => {
   const sha = '47730efd5742287fdc25d9d3b0a1839cb6951f07';
   const logs = [];
@@ -232,4 +253,34 @@ test('显式 ref 为 commitId：完成扫描后跳过上报（不调用 OBS/回�
   } finally {
     console.log = original;
   }
+});
+
+test('report_path 相对路径命中工作目录：按工作目录解析', async () => {
+  const { captured: calls } = await runAction({
+    env: { INPUT_REPORT_PATH: path.join('test', 'fixtures', 'coverage.json') }
+  });
+  assert.strictEqual(calls.length, 1, '相对路径命中工作目录时应正常上报');
+});
+
+test('report_path 两处都不存在：告警后按成功退出、不上报', async () => {
+  const { output, captured: calls } = await runAction({
+    env: { INPUT_REPORT_PATH: 'no/such/file.json' }
+  });
+  assert.strictEqual(calls.length, 0, '找不到报告时不应上报');
+  assert.ok(output.includes('result=success'), `未找到报告按既有语义成功退出，实际：${output}`);
+});
+
+test('report_path 相对路径命中工作目录：按工作目录解析', async () => {
+  const { captured: calls } = await runAction({
+    env: { INPUT_REPORT_PATH: path.join('test', 'fixtures', 'coverage.json') }
+  });
+  assert.strictEqual(calls.length, 1, '相对路径命中工作目录时应正常上报');
+});
+
+test('report_path 两处都不存在：告警后按成功退出、不上报', async () => {
+  const { output, captured: calls } = await runAction({
+    env: { INPUT_REPORT_PATH: 'no/such/file.json' }
+  });
+  assert.strictEqual(calls.length, 0, '找不到报告时不应上报');
+  assert.ok(output.includes('result=success'), `未找到报告按既有语义成功退出，实际：${output}`);
 });
