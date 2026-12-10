@@ -217,7 +217,8 @@ function pickAcceptance(callbackResult) {
 /**
  * 执行完整上报：换证 → 上传 OBS → 回调 APIG。
  * @param {Object} standardJson 标准上报 JSON
- * @param {{repoName: string, pipelineRunId: string, gitUrl: string, branchName: string}} opts
+ * @param {{repoName: string, pipelineRunId: string, gitUrl: string, branchName: string, owner?: string}} opts
+ *        owner 仅多仓模式追加到对象键，用于区分不同 owner 的同名仓；缺省时键格式与单仓一致
  * @param {{envType: string}} opts2 环境类型
  * @returns {Promise<{obsUrl: string, recordId: (string|undefined), reportUrl: (string|undefined)}>}
  *          obsUrl 为上传对象地址；recordId/reportUrl 取自回调受理响应 data（评审对齐①：后端受理时预生成

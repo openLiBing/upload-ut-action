@@ -13,6 +13,8 @@
 
 const { execFileSync } = require('child_process');
 
+const { extractCleanGitUrl } = require('./repository');
+
 /** 网络类 git 命令超时（ms） */
 const NETWORK_TIMEOUT_MS = 60000;
 /** git 输出上限（字节）：超大仓引用列表截断会导致候选不全，超限直接抛错走降级 */
@@ -37,6 +39,17 @@ function scrub(value) {
     .replace(/[\p{Cc}]+/gu, ' ')
     .replace(/ {2,}/g, ' ')
     .trim();
+}
+
+/**
+ * 错误文本出口：git 报错会把 remote URL 原样带进 stderr
+ * （如 `fatal: unable to access 'https://oauth2:TOKEN@host/o/r.git'`），
+ * 因此先剥 URL 内嵌凭证与 query，再清控制字符并截断，避免长 stderr 刷屏。
+ */
+function scrubError(error) {
+  const text =
+    typeof error === 'string' ? error : (error && error.message) || String(error == null ? '' : error);
+  return scrub(extractCleanGitUrl(text)).slice(0, 300);
 }
 
 /** 执行 git（参数数组，不经 shell）；返回 trim 后的 stdout */
@@ -447,7 +460,7 @@ function resolveBranchForRef(gitCwd, ref, run = runGit, netRun = runGitNetwork, 
       });
       if (!deepened.ok) {
         console.log(
-          `[branch] 浅克隆补历史失败（fetch --unshallow）：${scrub(deepened.error || '未知错误')}；按无法解析处理`
+          `[branch] 浅克隆补历史失败（fetch --unshallow）：${scrubError(deepened.error)}；按无法解析处理`
         );
       } else {
         try {
@@ -473,7 +486,7 @@ function resolveBranchForRef(gitCwd, ref, run = runGit, netRun = runGitNetwork, 
   try {
     refs = queryRefs();
   } catch (e) {
-    return failOrFallback(`读取分支引用失败：${e && e.message ? e.message : '未知错误'}`, commit);
+    return failOrFallback(`读取分支引用失败：${scrubError(e)}`, commit);
   }
   const tipsOf = (list) => list.filter((item) => item.sha === commit).map((item) => item.name);
   let degraded = false;
@@ -483,7 +496,7 @@ function resolveBranchForRef(gitCwd, ref, run = runGit, netRun = runGitNetwork, 
       degraded = true;
       console.log(
         `[branch] 远程 ${scrub(remote)} 浅克隆补历史失败（fetch --unshallow）：` +
-          `${scrub(deepened.error || '未知错误')}；候选分支可能不完整`
+          `${scrubError(deepened.error)}；候选分支可能不完整`
       );
     } else {
       try {
@@ -491,7 +504,7 @@ function resolveBranchForRef(gitCwd, ref, run = runGit, netRun = runGitNetwork, 
       } catch (e) {
         degraded = true;
         console.log(
-          `[branch] 补历史后重查包含分支失败：${scrub(e && e.message ? e.message : '未知错误')}；` +
+          `[branch] 补历史后重查包含分支失败：${scrubError(e)}；` +
             `沿用补前的 ${refs.length} 个候选`
         );
       }

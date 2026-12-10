@@ -1110,3 +1110,175 @@ test('单仓平台仓名原样沿用（不额外折叠连字符），保证对�
     }
   );
 });
+
+test('findGitRoot：path 指向仓库内子目录时向上回溯到仓库根', () => {
+  withWorkspace(
+    (dir) => {
+      fs.mkdirSync(path.join(dir, 'repo', '.git'), { recursive: true });
+      fs.mkdirSync(path.join(dir, 'repo', 'sub'), { recursive: true });
+    },
+    (dir) => {
+      const found = findGitRoot(path.join(dir, 'repo', 'sub'), 3, { stopAt: dir });
+      assert.equal(found, path.join(dir, 'repo'));
+    }
+  );
+});
+
+test('findGitRoot：同层多仓按 rank 挑选，全部未命中取首个', () => {
+  withWorkspace(
+    (dir) => {
+      fs.mkdirSync(path.join(dir, 'repos', 'a', '.git'), { recursive: true });
+      fs.mkdirSync(path.join(dir, 'repos', 'b', '.git'), { recursive: true });
+    },
+    (dir) => {
+      const picked = findGitRoot(dir, 3, {
+        stopAt: dir,
+        rank: (candidate) => (candidate.endsWith(`${path.sep}b`) ? 0 : Number.POSITIVE_INFINITY)
+      });
+      assert.equal(picked, path.join(dir, 'repos', 'b'));
+      const first = findGitRoot(dir, 3, { stopAt: dir });
+      assert.ok([path.join(dir, 'repos', 'a'), path.join(dir, 'repos', 'b')].includes(first));
+    }
+  );
+});
+
+test('path 指向仓库内子目录：向上回溯后仍判为目标仓工作副本', () => {
+  withWorkspace(
+    (dir) => {
+      fs.mkdirSync(path.join(dir, 'repo', '.git'), { recursive: true });
+      fs.mkdirSync(path.join(dir, 'repo', 'sub'), { recursive: true });
+    },
+    (dir) => {
+      const res = resolveAttribution({
+        inputs: { path: 'repo/sub', repository: 'https://gitcode.com/openlibing/repo-a.git' },
+        workspace: dir,
+        isGitHub: false,
+        platform: PLATFORM,
+        run: makeRunner({
+          'remote get-url origin': 'https://gitcode.com/openlibing/repo-a.git',
+          'rev-parse HEAD': 'subdir-head'
+        }),
+        netRun: makeRunner({})
+      });
+      assert.equal(res.gitRootRelation, 'target');
+      assert.equal(res.commitId, 'subdir-head');
+    }
+  );
+});
+
+test('findGitRoot 向上回溯不越出 stopAt 边界', () => {
+  withWorkspace(
+    (dir) => {
+      fs.mkdirSync(path.join(dir, 'a', 'b'), { recursive: true });
+      fs.mkdirSync(path.join(dir, 'a', 'c'), { recursive: true });
+    },
+    (dir) => {
+      const found = findGitRoot(path.join(dir, 'a', 'b'), 3, { stopAt: path.join(dir, 'a', 'c') });
+      assert.equal(found, '');
+    }
+  );
+});
+
+test('同层多仓：按 remote 身份选中目标仓而非首个候选', () => {
+  withWorkspace(
+    (dir) => {
+      fs.mkdirSync(path.join(dir, 'repos', 'a', '.git'), { recursive: true });
+      fs.mkdirSync(path.join(dir, 'repos', 'b', '.git'), { recursive: true });
+    },
+    (dir) => {
+      const run = (args, cwd) => {
+        const key = args.join(' ');
+        if (key === 'remote get-url origin') {
+          // a 无 remote（读取失败）→ pick 应跳过它；b 命中目标仓
+          if (!String(cwd).endsWith(`${path.sep}b`)) {
+            throw new Error('no remote');
+          }
+          return 'https://gitcode.com/openlibing/repo-b.git';
+        }
+        if (key === 'rev-parse HEAD') {
+          return 'repo-b-head';
+        }
+        throw new Error(`unexpected: ${key}`);
+      };
+      const res = resolveAttribution({
+        inputs: { repository: 'https://gitcode.com/openlibing/repo-b.git' },
+        workspace: dir,
+        isGitHub: false,
+        platform: PLATFORM,
+        run,
+        netRun: makeRunner({})
+      });
+      assert.equal(res.gitRoot, path.join(dir, 'repos', 'b'));
+      assert.equal(res.gitRootRelation, 'target');
+      assert.equal(res.commitId, 'repo-b-head');
+    }
+  );
+});
+
+test('同层多仓：平台仓候选排在前面时仍优先选目标仓', () => {
+  withWorkspace(
+    (dir) => {
+      fs.mkdirSync(path.join(dir, 'repos', 'aaa', '.git'), { recursive: true });
+      fs.mkdirSync(path.join(dir, 'repos', 'zzz', '.git'), { recursive: true });
+    },
+    (dir) => {
+      const run = (args, cwd) => {
+        const key = args.join(' ');
+        if (key === 'remote get-url origin') {
+          // aaa 是平台仓（readdir 顺序在前），zzz 才是显式目标仓
+          return String(cwd).endsWith(`${path.sep}zzz`)
+            ? 'https://gitcode.com/openlibing/repo-z.git'
+            : 'https://gitcode.com/openlibing/ci.git';
+        }
+        if (key === 'rev-parse HEAD') {
+          return 'repo-z-head';
+        }
+        throw new Error(`unexpected: ${key}`);
+      };
+      const res = resolveAttribution({
+        inputs: { repository: 'https://gitcode.com/openlibing/repo-z.git' },
+        workspace: dir,
+        isGitHub: false,
+        platform: PLATFORM,
+        run,
+        netRun: makeRunner({})
+      });
+      // 目标仓 rank=0 优先于平台仓 rank=1，不受 readdir 顺序影响
+      assert.equal(res.gitRoot, path.join(dir, 'repos', 'zzz'));
+      assert.equal(res.commitId, 'repo-z-head');
+    }
+  );
+});
+
+test('同层多仓：与目标仓/平台仓都无关的候选被排除', () => {
+  withWorkspace(
+    (dir) => {
+      fs.mkdirSync(path.join(dir, 'repos', 'aaa', '.git'), { recursive: true });
+      fs.mkdirSync(path.join(dir, 'repos', 'zzz', '.git'), { recursive: true });
+    },
+    (dir) => {
+      const run = (args, cwd) => {
+        const key = args.join(' ');
+        if (key === 'remote get-url origin') {
+          return String(cwd).endsWith(`${path.sep}zzz`)
+            ? 'https://gitcode.com/openlibing/repo-z.git'
+            : 'https://gitcode.com/someone/unrelated.git';
+        }
+        if (key === 'rev-parse HEAD') {
+          return 'repo-z-head';
+        }
+        throw new Error(`unexpected: ${key}`);
+      };
+      const res = resolveAttribution({
+        inputs: { repository: 'https://gitcode.com/openlibing/repo-z.git' },
+        workspace: dir,
+        isGitHub: false,
+        platform: PLATFORM,
+        run,
+        netRun: makeRunner({})
+      });
+      assert.equal(res.gitRoot, path.join(dir, 'repos', 'zzz'));
+      assert.equal(res.gitRootRelation, 'target');
+    }
+  );
+});

@@ -17,7 +17,9 @@ const {
   extractCleanGitUrl,
   extractHostFromGitUrl,
   isFullGitUrl,
+  isRepoUrlOf,
   isValidRepoShortName,
+  ownerRepoFromInput,
   repoIdentityOf,
   resolveGitUrl,
   resolveObsRepoName,
@@ -64,14 +66,40 @@ function hasGitDir(dir) {
   }
 }
 
-/** 在起始目录下查找 git 根：命中 start/.git 直接返回，否则向下最多 3 层 */
-function findGitRoot(startDir, maxDepth = MAX_GIT_SEARCH_DEPTH) {
+/**
+ * 在起始目录查找 git 根（纯 fs 搜索）：
+ * 1) 先向上回溯到最近含 `.git` 的祖先——`path` 可能指向仓库内子目录（monorepo 子包），
+ *    `.git` 在祖先目录上，只向下搜会整段丢掉 git 归因；
+ * 2) 再向下最多 maxDepth 层，兼容「目标仓 checkout 到 workspace 子目录」。
+ * 同层命中多个候选时交给 options.rank 排序（数值越小越优先：目标仓 0、平台仓 1、其它 Infinity），
+ * 避免按 readdir 顺序取错仓；全部未命中时取第一个候选。
+ * options.stopAt 限定向上回溯边界（通常是 workspace），避免搜索越出工作区。
+ */
+function findGitRoot(startDir, maxDepth = MAX_GIT_SEARCH_DEPTH, options = {}) {
   const root = path.resolve(startDir);
-  if (hasGitDir(root)) {
-    return root;
+  const stopAt = options.stopAt ? path.resolve(options.stopAt) : '';
+
+  let cursor = root;
+  for (;;) {
+    if (hasGitDir(cursor)) {
+      return cursor;
+    }
+    if (stopAt && cursor === stopAt) {
+      break;
+    }
+    const parent = path.dirname(cursor);
+    if (parent === cursor) {
+      break;
+    }
+    if (stopAt && !isWithinWorkspace(parent, stopAt)) {
+      break;
+    }
+    cursor = parent;
   }
+
   let level = [root];
   for (let depth = 1; depth <= maxDepth; depth += 1) {
+    const found = [];
     const next = [];
     for (const dir of level) {
       let entries = [];
@@ -86,10 +114,28 @@ function findGitRoot(startDir, maxDepth = MAX_GIT_SEARCH_DEPTH) {
         }
         const child = path.join(dir, entry.name);
         if (hasGitDir(child)) {
-          return child;
+          found.push(child);
+        } else {
+          next.push(child);
         }
-        next.push(child);
       }
+    }
+    if (found.length > 0) {
+      if (typeof options.rank === 'function') {
+        let best = null;
+        let bestRank = Number.POSITIVE_INFINITY;
+        for (const candidate of found) {
+          const rank = Number(options.rank(candidate));
+          if (Number.isFinite(rank) && rank < bestRank) {
+            best = candidate;
+            bestRank = rank;
+          }
+        }
+        if (best) {
+          return best;
+        }
+      }
+      return found[0];
     }
     if (next.length === 0) {
       break;
@@ -186,8 +232,6 @@ function resolveAttribution(params) {
   }
 
   const scanRoot = resolveScanRoot(inputs.path, workspace);
-  const gitRoot = findGitRoot(scanRoot);
-  const remoteUrl = readRemoteUrl(gitRoot, run);
 
   const platformRepo = String(platform.repo || '').trim();
 
@@ -200,6 +244,26 @@ function resolveAttribution(params) {
   const platformHost =
     extractHostFromGitUrl(platform.gitUrl) || (isGitHub ? 'github.com' : 'gitcode.com');
   const platformIdentity = platformRepo ? repoIdentityOf(platformRepo, platformHost) : null;
+
+  // 同层存在多个候选仓时按 remote 身份排序：目标仓优先，其次平台仓，其余不参与。
+  const targetRepoPath = repositoryInput ? ownerRepoFromInput(repositoryInput) : platformRepo;
+  const gitRoot = findGitRoot(scanRoot, MAX_GIT_SEARCH_DEPTH, {
+    stopAt: workspace,
+    rank: (candidate) => {
+      const candidateRemote = readRemoteUrl(candidate, run);
+      if (!candidateRemote) {
+        return Number.POSITIVE_INFINITY;
+      }
+      if (targetRepoPath && isRepoUrlOf(candidateRemote, targetRepoPath)) {
+        return 0;
+      }
+      if (platformRepo && isRepoUrlOf(candidateRemote, platformRepo)) {
+        return 1;
+      }
+      return Number.POSITIVE_INFINITY;
+    }
+  });
+  const remoteUrl = readRemoteUrl(gitRoot, run);
   const scanRootIdentity = isFullGitUrl(remoteUrl) ? repoIdentityOf(remoteUrl) : null;
   const targetIdentity = repositoryInput
     ? repoIdentityOf(repositoryInput, (scanRootIdentity && scanRootIdentity.host) || platformHost)

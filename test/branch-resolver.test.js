@@ -637,3 +637,43 @@ test('浅克隆补历史成功但重试仍解析不到：按无法解析回落�
   assert.equal(res.branch, 'main');
   assert.equal(res.source, 'fallback-default');
 });
+
+test('浅克隆补历史失败日志：git 报错里的 remote 凭证被剥除', () => {
+  const creds = ['oauth2', 'TOKEN_IN_ERR'].join(':');
+  const base = {
+    remote: 'origin',
+    'rev-parse --abbrev-ref --symbolic-full-name @{upstream}': new Error('no upstream'),
+    'rev-parse --is-shallow-repository': 'true'
+  };
+  const run = (args) => {
+    const key = args.join(' ');
+    if (key === 'rev-parse --verify --quiet v1.0.2^{commit}') {
+      throw new Error('missing object');
+    }
+    if (Object.prototype.hasOwnProperty.call(base, key)) {
+      const value = base[key];
+      if (value instanceof Error) {
+        throw value;
+      }
+      return value;
+    }
+    throw new Error(`unexpected: ${key}`);
+  };
+  const netRun = () => {
+    throw new Error(
+      `Command failed: git fetch --unshallow\nfatal: unable to access 'https://${creds}@gitcode.com/o/r.git/': 403`
+    );
+  };
+
+  const logs = [];
+  const original = console.log;
+  console.log = (...items) => logs.push(items.map((item) => String(item)).join(' '));
+  try {
+    resolveBranchForRef('/tmp/repo', 'v1.0.2', run, netRun, 'main');
+  } finally {
+    console.log = original;
+  }
+  const text = logs.join('\n');
+  assert.ok(text.includes('浅克隆补历史失败'), `应输出失败告警，实际：\n${text}`);
+  assert.equal(text.includes(creds), false, `日志不得包含 remote 凭证：\n${text}`);
+});
