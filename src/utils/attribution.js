@@ -18,7 +18,6 @@ const {
   extractHostFromGitUrl,
   isFullGitUrl,
   isValidRepoShortName,
-  isRepoUrlOf,
   repoIdentityOf,
   resolveGitUrl,
   resolveObsRepoName,
