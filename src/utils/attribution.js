@@ -191,9 +191,6 @@ function resolveAttribution(params) {
   const remoteUrl = readRemoteUrl(gitRoot, run);
 
   const platformRepo = String(platform.repo || '').trim();
-  const inferredMultiRepo = Boolean(
-    gitRoot && isFullGitUrl(remoteUrl) && platformRepo && !isRepoUrlOf(remoteUrl, platformRepo)
-  );
 
   // 扫描根身份关系（替代单一布尔 gitRootIsTarget）：
   //   target   扫描根就是本次上报的目标仓工作副本 → HEAD / 本地分支可信
@@ -211,14 +208,23 @@ function resolveAttribution(params) {
   const targetIsPlatform = Boolean(
     targetIdentity && platformIdentity && sameRepoIdentity(targetIdentity, platformIdentity)
   );
+  // 推断多仓与显式 repository 同一口径：host + 完整 owner/repo 严格比较，
+  // 跨主机同名仓不再被当作平台仓（否则会静默继续用平台上下文）。
+  const inferredMultiRepo = Boolean(
+    gitRoot && scanRootIdentity && platformIdentity && !sameRepoIdentity(scanRootIdentity, platformIdentity)
+  );
   const multiRepo = targetIsPlatform ? false : Boolean(repositoryInput) || inferredMultiRepo;
 
   let gitRootRelation = 'none';
   if (gitRoot) {
     if (targetIdentity) {
       if (targetIsPlatform) {
-        // 显式目标是平台仓自身：按单仓口径归因（commitId 仍取平台触发 sha，避免 PR 合并提交覆盖源分支 sha）
-        gitRootRelation = 'platform';
+        // 显式目标是平台仓自身：只有扫描根也是平台仓（或读不到 remote）才按单仓口径归因；
+        // 扫描根是别的仓时仍按「非目标仓」处理，避免用错仓的 git 解析 ref（v1.0.2 同语义）。
+        gitRootRelation =
+          !scanRootIdentity || sameRepoIdentity(scanRootIdentity, platformIdentity)
+            ? 'platform'
+            : 'other';
       } else {
         gitRootRelation = sameRepoIdentity(scanRootIdentity, targetIdentity) ? 'target' : 'other';
       }
@@ -231,7 +237,7 @@ function resolveAttribution(params) {
   }
 
   if (!gitRoot && (repositoryInput || refInput)) {
-    console.log('[WARN] 多仓模式未找到扫描根 .git，commitId 将回落 ref/平台触发 sha，可能不代表目标仓');
+    console.log('[WARN] 未找到扫描根 .git，commitId 将回落 ref/平台触发 sha，可能不代表目标仓');
   }
   // 未显式声明却按扫描根 remote 推断出目标仓：自托管 runner 复用工作区、上一次 job 残留别的仓 .git 时，
   // 归因会整体切到那个仓，必须显式告警。
@@ -249,7 +255,12 @@ function resolveAttribution(params) {
   }
   // 产物模式（目标仓未 checkout）且未声明 ref：branchName/commitId 只能取自流水线上下文，
   // 与目标仓 gitUrl 不同源，必须显式告警而不是静默回落。
-  if (repositoryInput && !refInput && gitRootRelation !== 'target') {
+  // 仅 other / none 需要告警：target 有可信工作副本，platform（含 repository 指向平台仓自身）两者同源。
+  if (
+    repositoryInput &&
+    !refInput &&
+    (gitRootRelation === 'other' || gitRootRelation === 'none')
+  ) {
     console.log(
       `[WARN] 未传 ref：branchName/commitId 取自流水线仓上下文（branchName=${scrub(platform.branchName) || '(空)'}，` +
         'commitId 来源=platform），可能不属于目标仓 ' +
@@ -316,7 +327,9 @@ function resolveAttribution(params) {
     ? resolveObsRepoName(repositoryInput, platform.repoName)
     : inferredTargetUrl
       ? resolveObsRepoName(inferredTargetUrl, platform.repoName)
-      : resolveObsRepoName('', platform.repoName);
+      : // 单仓：原样沿用平台仓名（由 ObsUploader.sanitizeKeySegment 统一清洗），
+        // 保证对象键与改造前逐字符一致（不额外折叠连字符等）
+        String(platform.repoName || 'unknown-repo');
   // 目标仓 owner：多仓模式下作为 OBS 对象键的额外区分段。不同 owner 的同名仓在同一次矩阵运行里
   // 会算出相同的仓名 / 时间片 / runId / 文件名（对象名固定 ut-coverage.json），不加区分段就会互相覆盖。
   // coderepo 只校验桶名 + `ut-coverage-action/` 前缀、不解析键内仓库段，故 owner 只能作为新增段。

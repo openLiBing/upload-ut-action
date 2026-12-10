@@ -219,6 +219,14 @@ function resolveRegion() {
 
 // ---------- 主流程 ----------
 
+/** 日志清洗：去控制字符与换行，防外部可控值伪造日志行（与 utils/attribution 的 scrub 同口径） */
+function logSafe(value) {
+  return String(value == null ? '' : value)
+    .replace(/[\p{Cc}]+/gu, ' ')
+    .replace(/ {2,}/g, ' ')
+    .trim();
+}
+
 async function run() {
   const { reportPath } = resolveReportPathInput();
   const envType = (getInput('env_type') || 'prod').toLowerCase();
@@ -235,6 +243,17 @@ async function run() {
     runNumber,
     pipelineName
   } = platform;
+
+  console.log('===== upload-ut-action 启动 =====');
+  console.log(`[INFO] 运行平台: ${platform.isGithub ? 'GitHub Actions' : 'GitCode Actions'}`);
+  console.log(`[INFO] 环境类型: ${envType === 'beta' ? 'beta (测试环境)' : 'prod (正式环境)'}`);
+  console.log(`[INFO] region: ${region}`);
+
+  if (!reportPath) {
+    console.log('[ERROR] 必须配置 report_path（覆盖率报告文件或目录，逗号分隔多值）');
+    setOutput('result', 'failed');
+    process.exit(1);
+  }
 
   // 多仓归因（v1.0.3）：repository / ref / path 三个可选输入 + 扫描根 git 推断；
   // 三输入缺省时单仓自扫与 v1.0.2 逐字段一致。
@@ -258,17 +277,7 @@ async function run() {
   });
   const { gitUrl, branchName, commitId, obsRepoName: repoName, obsOwner } = attribution;
 
-  console.log('===== upload-ut-action 启动 =====');
-  console.log(`[INFO] 运行平台: ${platform.isGithub ? 'GitHub Actions' : 'GitCode Actions'}`);
-  console.log(`[INFO] 环境类型: ${envType === 'beta' ? 'beta (测试环境)' : 'prod (正式环境)'}`);
-  console.log(`[INFO] region: ${region}`);
-  console.log(`[INFO] 仓库: ${gitUrl}，分支: ${branchName || '(未识别)'}，流水线: ${pipelineRunId || 'manual'}`);
-
-  if (!reportPath) {
-    console.log('[ERROR] 必须配置 report_path（覆盖率报告文件或目录，逗号分隔多值）');
-    setOutput('result', 'failed');
-    process.exit(1);
-  }
+  console.log(`[INFO] 仓库: ${logSafe(gitUrl)}，分支: ${logSafe(branchName) || '(未识别)'}，流水线: ${logSafe(pipelineRunId) || 'manual'}`);
 
   console.log('\n===== [1] 扫描报告 =====');
   const inputs = reportPath.split(',').map((s) => s.trim()).filter(Boolean);

@@ -17,7 +17,7 @@
 | `report_dir`  | 否   | -                | 【已弃用】v1.0.1 前的旧输入名，等价于 `report_path`；`report_path` 优先，下个 major 版本移除                                                                                        |
 | `env_type`    | 否   | `prod`           | 环境类型：`prod`（正式）/ `beta`（测试）                                                                                                                                            |
 | `region`      | 否   | `cn-southwest-2` | 华为云区域                                                                                                                                                                          |
-| `repository`  | 否   | -                | 目标仓标识（完整 `.git` URL 或 `owner/name` 短写）：回调 `gitUrl` 与 OBS 仓名；缺省时单仓走平台上下文                                                                               |
+| `repository`  | 否   | -                | 目标仓标识（完整 `.git` URL 或 `owner/name` 短写）：回调 `gitUrl` 与 OBS 仓名；缺省时单仓走平台上下文，扫描根 remote 与平台仓不同时取扫描根 remote                                  |
 | `ref`         | 否   | -                | 目标仓引用（分支 / tag / commitId）。**有目标仓工作副本时** tag / commitId 解析为所属分支后上报 `branchName`；**产物模式**（目标仓未 checkout）按声明值上报；缺省时单仓走平台上下文 |
 | `path`        | 否   | -                | 扫描根目录（相对 workspace），用于 git 归因与上报文件路径归一化根；报告文件仍按工作目录解析；缺省 `workspace`                                                                       |
 
@@ -290,7 +290,7 @@ jobs:
 ### OBS 路径规则
 
 ```
-ut-coverage-action/{repoName}[/{owner}]/{yyyyMMdd}.{HH}/{runId|manual}/ut-coverage.json
+ut-coverage-action/{repoName}/{yyyyMMdd}.{HH}/{runId|manual}[/{owner}]/ut-coverage.json
 ```
 
 - `repoName`：目标仓名（`owner/name` 末段，净化后）；单仓模式取平台仓名

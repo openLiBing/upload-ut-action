@@ -25754,6 +25754,14 @@ function resolveRegion() {
 
 // ---------- 主流程 ----------
 
+/** 日志清洗：去控制字符与换行，防外部可控值伪造日志行（与 utils/attribution 的 scrub 同口径） */
+function logSafe(value) {
+  return String(value == null ? '' : value)
+    .replace(/[\p{Cc}]+/gu, ' ')
+    .replace(/ {2,}/g, ' ')
+    .trim();
+}
+
 async function run() {
   const { reportPath } = resolveReportPathInput();
   const envType = (getInput('env_type') || 'prod').toLowerCase();
@@ -25770,6 +25778,17 @@ async function run() {
     runNumber,
     pipelineName
   } = platform;
+
+  console.log('===== upload-ut-action 启动 =====');
+  console.log(`[INFO] 运行平台: ${platform.isGithub ? 'GitHub Actions' : 'GitCode Actions'}`);
+  console.log(`[INFO] 环境类型: ${envType === 'beta' ? 'beta (测试环境)' : 'prod (正式环境)'}`);
+  console.log(`[INFO] region: ${region}`);
+
+  if (!reportPath) {
+    console.log('[ERROR] 必须配置 report_path（覆盖率报告文件或目录，逗号分隔多值）');
+    setOutput('result', 'failed');
+    process.exit(1);
+  }
 
   // 多仓归因（v1.0.3）：repository / ref / path 三个可选输入 + 扫描根 git 推断；
   // 三输入缺省时单仓自扫与 v1.0.2 逐字段一致。
@@ -25793,17 +25812,7 @@ async function run() {
   });
   const { gitUrl, branchName, commitId, obsRepoName: repoName, obsOwner } = attribution;
 
-  console.log('===== upload-ut-action 启动 =====');
-  console.log(`[INFO] 运行平台: ${platform.isGithub ? 'GitHub Actions' : 'GitCode Actions'}`);
-  console.log(`[INFO] 环境类型: ${envType === 'beta' ? 'beta (测试环境)' : 'prod (正式环境)'}`);
-  console.log(`[INFO] region: ${region}`);
-  console.log(`[INFO] 仓库: ${gitUrl}，分支: ${branchName || '(未识别)'}，流水线: ${pipelineRunId || 'manual'}`);
-
-  if (!reportPath) {
-    console.log('[ERROR] 必须配置 report_path（覆盖率报告文件或目录，逗号分隔多值）');
-    setOutput('result', 'failed');
-    process.exit(1);
-  }
+  console.log(`[INFO] 仓库: ${logSafe(gitUrl)}，分支: ${logSafe(branchName) || '(未识别)'}，流水线: ${logSafe(pipelineRunId) || 'manual'}`);
 
   console.log('\n===== [1] 扫描报告 =====');
   const inputs = reportPath.split(',').map((s) => s.trim()).filter(Boolean);
@@ -26128,12 +26137,12 @@ function sanitizeKeySegment(value, fallback) {
 }
 
 /**
- * 构建 OBS 对象 Key：ut-coverage-action/{repoName}[/{owner}]/{yyyyMMdd}.{HH}/{runId|manual}/ut-coverage.json
+ * 构建 OBS 对象 Key：ut-coverage-action/{repoName}/{yyyyMMdd}.{HH}/{runId|manual}[/{owner}]/ut-coverage.json
  *
- * owner 段仅在多仓模式追加：不同 owner 的同名仓在同一次矩阵运行里会算出相同的仓名 / 时间片 / runId /
- * 文件名（对象名固定 ut-coverage.json），不加该段就会写入同一个对象键（后写覆盖先写，两次回调拿到同一份
- * 结果）。coderepo 只校验桶名 + `ut-coverage-action/` 前缀、不解析键内仓库段，故新增段安全；
- * 单仓模式不追加，键格式与 v1.0.2 逐字符一致。
+ * owner 段仅在多仓模式追加（紧跟 runId）：不同 owner 的同名仓在同一次矩阵运行里会算出相同的仓名 /
+ * 时间片 / runId / 文件名（对象名固定 ut-coverage.json），不加该段就会写入同一个对象键（后写覆盖先写，
+ * 两次回调拿到同一份结果）。coderepo 只校验桶名 + `ut-coverage-action/` 前缀、不解析键内仓库段，
+ * 故新增段安全；单仓模式不追加，键格式与 v1.0.2 逐字符一致。
  */
 function buildObsKey(repoName, runId, date = new Date(), owner) {
   const name = sanitizeKeySegment(repoName, 'unknown-repo');
@@ -27472,9 +27481,6 @@ function resolveAttribution(params) {
   const remoteUrl = readRemoteUrl(gitRoot, run);
 
   const platformRepo = String(platform.repo || '').trim();
-  const inferredMultiRepo = Boolean(
-    gitRoot && isFullGitUrl(remoteUrl) && platformRepo && !isRepoUrlOf(remoteUrl, platformRepo)
-  );
 
   // 扫描根身份关系（替代单一布尔 gitRootIsTarget）：
   //   target   扫描根就是本次上报的目标仓工作副本 → HEAD / 本地分支可信
@@ -27492,14 +27498,23 @@ function resolveAttribution(params) {
   const targetIsPlatform = Boolean(
     targetIdentity && platformIdentity && sameRepoIdentity(targetIdentity, platformIdentity)
   );
+  // 推断多仓与显式 repository 同一口径：host + 完整 owner/repo 严格比较，
+  // 跨主机同名仓不再被当作平台仓（否则会静默继续用平台上下文）。
+  const inferredMultiRepo = Boolean(
+    gitRoot && scanRootIdentity && platformIdentity && !sameRepoIdentity(scanRootIdentity, platformIdentity)
+  );
   const multiRepo = targetIsPlatform ? false : Boolean(repositoryInput) || inferredMultiRepo;
 
   let gitRootRelation = 'none';
   if (gitRoot) {
     if (targetIdentity) {
       if (targetIsPlatform) {
-        // 显式目标是平台仓自身：按单仓口径归因（commitId 仍取平台触发 sha，避免 PR 合并提交覆盖源分支 sha）
-        gitRootRelation = 'platform';
+        // 显式目标是平台仓自身：只有扫描根也是平台仓（或读不到 remote）才按单仓口径归因；
+        // 扫描根是别的仓时仍按「非目标仓」处理，避免用错仓的 git 解析 ref（v1.0.2 同语义）。
+        gitRootRelation =
+          !scanRootIdentity || sameRepoIdentity(scanRootIdentity, platformIdentity)
+            ? 'platform'
+            : 'other';
       } else {
         gitRootRelation = sameRepoIdentity(scanRootIdentity, targetIdentity) ? 'target' : 'other';
       }
@@ -27512,7 +27527,7 @@ function resolveAttribution(params) {
   }
 
   if (!gitRoot && (repositoryInput || refInput)) {
-    console.log('[WARN] 多仓模式未找到扫描根 .git，commitId 将回落 ref/平台触发 sha，可能不代表目标仓');
+    console.log('[WARN] 未找到扫描根 .git，commitId 将回落 ref/平台触发 sha，可能不代表目标仓');
   }
   // 未显式声明却按扫描根 remote 推断出目标仓：自托管 runner 复用工作区、上一次 job 残留别的仓 .git 时，
   // 归因会整体切到那个仓，必须显式告警。
@@ -27530,7 +27545,12 @@ function resolveAttribution(params) {
   }
   // 产物模式（目标仓未 checkout）且未声明 ref：branchName/commitId 只能取自流水线上下文，
   // 与目标仓 gitUrl 不同源，必须显式告警而不是静默回落。
-  if (repositoryInput && !refInput && gitRootRelation !== 'target') {
+  // 仅 other / none 需要告警：target 有可信工作副本，platform（含 repository 指向平台仓自身）两者同源。
+  if (
+    repositoryInput &&
+    !refInput &&
+    (gitRootRelation === 'other' || gitRootRelation === 'none')
+  ) {
     console.log(
       `[WARN] 未传 ref：branchName/commitId 取自流水线仓上下文（branchName=${scrub(platform.branchName) || '(空)'}，` +
         'commitId 来源=platform），可能不属于目标仓 ' +
@@ -27597,7 +27617,9 @@ function resolveAttribution(params) {
     ? resolveObsRepoName(repositoryInput, platform.repoName)
     : inferredTargetUrl
       ? resolveObsRepoName(inferredTargetUrl, platform.repoName)
-      : resolveObsRepoName('', platform.repoName);
+      : // 单仓：原样沿用平台仓名（由 ObsUploader.sanitizeKeySegment 统一清洗），
+        // 保证对象键与改造前逐字符一致（不额外折叠连字符等）
+        String(platform.repoName || 'unknown-repo');
   // 目标仓 owner：多仓模式下作为 OBS 对象键的额外区分段。不同 owner 的同名仓在同一次矩阵运行里
   // 会算出相同的仓名 / 时间片 / runId / 文件名（对象名固定 ut-coverage.json），不加区分段就会互相覆盖。
   // coderepo 只校验桶名 + `ut-coverage-action/` 前缀、不解析键内仓库段，故 owner 只能作为新增段。
@@ -27694,8 +27716,6 @@ module.exports = {
 
 "use strict";
 
-
-// 与 upload-sarif-action 的 src/utils 同源实现；改动需双仓同步（两仓行为需保持一致）。
 
 /**
  * ref（分支 / tag / commitId）归因到所属分支（与 code-metrics-action 的 branchResolver 同口径，瘦身版）。
@@ -28022,12 +28042,17 @@ function isShallowRepository(gitCwd, run) {
 }
 
 /**
- * 浅克隆补历史：`fetch --unshallow --no-tags --no-write-fetch-head <remote>`。
+ * 浅克隆补历史：`fetch --unshallow [--tags|--no-tags] --no-write-fetch-head <remote>`。
+ * `includeTags` 用于 ref 是 tag 的场景：`--no-tags` 不会创建 `refs/tags/*`，
+ * 补完历史后 tag 仍解析不到，等于白付一次全量下载。
  * 只补一次，失败返回 {ok:false, error} 由调用方告警并降级。
  */
-function deepenHistory(gitCwd, netRun, remote = 'origin') {
+function deepenHistory(gitCwd, netRun, remote = 'origin', { includeTags = false } = {}) {
   try {
-    netRun(['fetch', '--unshallow', '--no-tags', '--no-write-fetch-head', remote], gitCwd);
+    const args = ['fetch', '--unshallow'];
+    args.push(includeTags ? '--tags' : '--no-tags');
+    args.push('--no-write-fetch-head', remote);
+    netRun(args, gitCwd);
     return { ok: true };
   } catch (err) {
     return { ok: false, error: err && err.message ? err.message : String(err) };
@@ -28073,8 +28098,9 @@ function matchBranchRef(gitCwd, ref, run, remotes, remote) {
 /**
  * 把 ref（分支 / tag / commitId）解析为所属分支；本函数不抛错。
  * 返回 {branch, source, candidates, commit, degraded, reason}：
- * - 分支形态 → source='ref-branch'（调用方零变更路径）；
- * - 解析失败 → branch=null + reason，由调用方决定回落策略。
+ * - 分支形态 → source='ref-branch'；
+ * - 解析不到所属分支 → **函数内部先回落目标仓默认分支**（source='fallback-default'）；
+ * - 默认分支也不可得 → branch=null + source='unresolvable'，由调用方决定回落平台分支。
  */
 function resolveBranchForRef(gitCwd, ref, run = runGit, netRun = runGitNetwork, defaultBranch) {
   const value = String(ref || '').trim();
@@ -28131,8 +28157,11 @@ function resolveBranchForRef(gitCwd, ref, run = runGit, netRun = runGitNetwork, 
   if (!commit) {
     // 浅克隆下 ref 指向的对象可能尚未 fetch 到本地：先补历史再重试一次，
     // 否则「补历史」永远走不到（rev-parse 失败即提前 return），tag / 单一提交归因必然退化为默认分支。
+    // tag 形态必须带 `--tags`，否则补完历史仍没有 refs/tags/*，重试必然失败。
     if (isShallowRepository(gitCwd, run)) {
-      const deepened = deepenHistory(gitCwd, netRun, remote);
+      const deepened = deepenHistory(gitCwd, netRun, remote, {
+        includeTags: !/^[0-9a-f]{40}$/i.test(value)
+      });
       if (!deepened.ok) {
         console.log(
           `[branch] 浅克隆补历史失败（fetch --unshallow）：${scrub(deepened.error || '未知错误')}；按无法解析处理`
@@ -28268,8 +28297,6 @@ module.exports = {
 
 "use strict";
 
-
-// 与 upload-sarif-action 的 src/utils 同源实现；改动需双仓同步（两仓行为需保持一致）。
 
 /**
  * 多仓归因派生纯函数（与姊妹仓 security-compilation-options-action 的 utils/repository 同口径）。

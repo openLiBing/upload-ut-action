@@ -1,7 +1,5 @@
 'use strict';
 
-// 与 upload-sarif-action 的 src/utils 同源实现；改动需双仓同步（两仓行为需保持一致）。
-
 /**
  * ref（分支 / tag / commitId）归因到所属分支（与 code-metrics-action 的 branchResolver 同口径，瘦身版）。
  *
@@ -327,12 +325,17 @@ function isShallowRepository(gitCwd, run) {
 }
 
 /**
- * 浅克隆补历史：`fetch --unshallow --no-tags --no-write-fetch-head <remote>`。
+ * 浅克隆补历史：`fetch --unshallow [--tags|--no-tags] --no-write-fetch-head <remote>`。
+ * `includeTags` 用于 ref 是 tag 的场景：`--no-tags` 不会创建 `refs/tags/*`，
+ * 补完历史后 tag 仍解析不到，等于白付一次全量下载。
  * 只补一次，失败返回 {ok:false, error} 由调用方告警并降级。
  */
-function deepenHistory(gitCwd, netRun, remote = 'origin') {
+function deepenHistory(gitCwd, netRun, remote = 'origin', { includeTags = false } = {}) {
   try {
-    netRun(['fetch', '--unshallow', '--no-tags', '--no-write-fetch-head', remote], gitCwd);
+    const args = ['fetch', '--unshallow'];
+    args.push(includeTags ? '--tags' : '--no-tags');
+    args.push('--no-write-fetch-head', remote);
+    netRun(args, gitCwd);
     return { ok: true };
   } catch (err) {
     return { ok: false, error: err && err.message ? err.message : String(err) };
@@ -378,8 +381,9 @@ function matchBranchRef(gitCwd, ref, run, remotes, remote) {
 /**
  * 把 ref（分支 / tag / commitId）解析为所属分支；本函数不抛错。
  * 返回 {branch, source, candidates, commit, degraded, reason}：
- * - 分支形态 → source='ref-branch'（调用方零变更路径）；
- * - 解析失败 → branch=null + reason，由调用方决定回落策略。
+ * - 分支形态 → source='ref-branch'；
+ * - 解析不到所属分支 → **函数内部先回落目标仓默认分支**（source='fallback-default'）；
+ * - 默认分支也不可得 → branch=null + source='unresolvable'，由调用方决定回落平台分支。
  */
 function resolveBranchForRef(gitCwd, ref, run = runGit, netRun = runGitNetwork, defaultBranch) {
   const value = String(ref || '').trim();
@@ -436,8 +440,11 @@ function resolveBranchForRef(gitCwd, ref, run = runGit, netRun = runGitNetwork, 
   if (!commit) {
     // 浅克隆下 ref 指向的对象可能尚未 fetch 到本地：先补历史再重试一次，
     // 否则「补历史」永远走不到（rev-parse 失败即提前 return），tag / 单一提交归因必然退化为默认分支。
+    // tag 形态必须带 `--tags`，否则补完历史仍没有 refs/tags/*，重试必然失败。
     if (isShallowRepository(gitCwd, run)) {
-      const deepened = deepenHistory(gitCwd, netRun, remote);
+      const deepened = deepenHistory(gitCwd, netRun, remote, {
+        includeTags: !/^[0-9a-f]{40}$/i.test(value)
+      });
       if (!deepened.ok) {
         console.log(
           `[branch] 浅克隆补历史失败（fetch --unshallow）：${scrub(deepened.error || '未知错误')}；按无法解析处理`

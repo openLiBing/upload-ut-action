@@ -1,7 +1,5 @@
 'use strict';
 
-// 与 upload-sarif-action 的 src/utils 同源实现；改动需双仓同步（两仓行为需保持一致）。
-
 /**
  * 多仓归因派生纯函数（与姊妹仓 security-compilation-options-action 的 utils/repository 同口径）。
  *
