@@ -25816,25 +25816,20 @@ async function run() {
 
   console.log('\n===== [1] 扫描报告 =====');
   const inputs = reportPath.split(',').map((s) => s.trim()).filter(Boolean);
-  // report_path 的相对路径优先按工作目录解析；未命中时再按扫描根（path）解析——
-  // 多仓/源码模式常把目标仓检出到 workspace 子目录（path: repos/x），报告路径相对扫描根，
-  // 而 runner 的 cwd 始终是 workspace 根，缺这层回退会静默找不到报告。
   const scanRoot = attribution.scanRoot;
-  const resolvedInputs = inputs.map((item) => {
-    if (path.isAbsolute(item)) {
-      return item;
+  const scanFrom = (base) => inputs.map((item) => (path.isAbsolute(item) ? item : path.resolve(base, item)));
+  // 先用工作目录扫；**扫不到报告**且扫描根不是工作目录时，再按扫描根扫一次。
+  // 不能只判「路径是否存在」：report_path 允许传目录，工作目录下同名空目录 / 占位文件会挡住回退，
+  // 报告实际在扫描根下时仍会静默失败（PR #27 检视意见）。
+  let reports = ReportScanner.scan(scanFrom(process.cwd()));
+  if (reports.length === 0 && path.resolve(scanRoot) !== path.resolve(process.cwd())) {
+    const fromRoot = scanFrom(scanRoot);
+    const rootReports = ReportScanner.scan(fromRoot);
+    if (rootReports.length > 0) {
+      reports = rootReports;
+      console.log(`[INFO] 工作目录未找到报告，改按扫描根解析: ${inputs.join(', ')} -> ${fromRoot.join(', ')}`);
     }
-    if (fs.existsSync(path.resolve(item))) {
-      return item;
-    }
-    const underRoot = path.resolve(scanRoot, item);
-    if (fs.existsSync(underRoot)) {
-      console.log(`[INFO] report_path 相对路径按扫描根解析: ${item} -> ${underRoot}`);
-      return underRoot;
-    }
-    return item;
-  });
-  const reports = ReportScanner.scan(resolvedInputs);
+  }
   if (reports.length === 0) {
     console.log('[WARN] 未识别到任何覆盖率报告（支持 jacoco.xml / coverage.json / coverage.out / .gcov / lcov / coverage-final.json / llvm-cov export）');
     console.log(`[INFO] 已尝试：工作目录 ${logSafe(process.cwd())}、扫描根 ${logSafe(scanRoot)}`);

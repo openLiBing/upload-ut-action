@@ -219,20 +219,29 @@ test('显式 repository 指向平台仓自身：按单仓口径，commitId 仍�
 });
 
 test('path 指向子目录 + report_path 相对路径：按扫描根回退解析并正常上报', async () => {
-  const { captured: calls, output } = await runAction({
-    env: {
-      INPUT_PATH: 'sub',
-      INPUT_REPORT_PATH: 'coverage.json'
-    },
-    prepare: (workspace) => {
-      const sub = path.join(workspace, 'sub');
-      fs.mkdirSync(sub, { recursive: true });
-      fs.copyFileSync(path.join(__dirname, 'fixtures', 'coverage.json'), path.join(sub, 'coverage.json'));
-    }
-  });
+  const logs = [];
+  const original = console.log;
+  console.log = (...items) => logs.push(items.map((item) => String(item)).join(' '));
+  try {
+    const { captured: calls, output } = await runAction({
+      env: {
+        INPUT_PATH: 'sub',
+        INPUT_REPORT_PATH: 'coverage.json'
+      },
+      prepare: (workspace) => {
+        const sub = path.join(workspace, 'sub');
+        fs.mkdirSync(sub, { recursive: true });
+        fs.copyFileSync(path.join(__dirname, 'fixtures', 'coverage.json'), path.join(sub, 'coverage.json'));
+      }
+    });
 
-  assert.strictEqual(calls.length, 1, `应完成扫描并上报，实际输出：${output}`);
-  assert.ok(calls[0].standardJson.lineCoverage >= 0);
+    assert.strictEqual(calls.length, 1, `应完成扫描并上报，实际输出：${output}`);
+    assert.ok(calls[0].standardJson.lineCoverage >= 0);
+    // 锁住「确实走了扫描根回退分支」，否则删掉回退也能通过
+    assert.ok(logs.some((line) => line.includes('改按扫描根解析')), `应输出回退提示，实际：\n${logs.join('\n')}`);
+  } finally {
+    console.log = original;
+  }
 });
 
 test('显式 ref 为 commitId：完成扫描后跳过上报（不调用 OBS/回调）', async () => {
@@ -270,17 +279,25 @@ test('report_path 两处都不存在：告警后按成功退出、不上报', as
   assert.ok(output.includes('result=success'), `未找到报告按既有语义成功退出，实际：${output}`);
 });
 
-test('report_path 相对路径命中工作目录：按工作目录解析', async () => {
-  const { captured: calls } = await runAction({
-    env: { INPUT_REPORT_PATH: path.join('test', 'fixtures', 'coverage.json') }
-  });
-  assert.strictEqual(calls.length, 1, '相对路径命中工作目录时应正常上报');
-});
-
-test('report_path 两处都不存在：告警后按成功退出、不上报', async () => {
-  const { output, captured: calls } = await runAction({
-    env: { INPUT_REPORT_PATH: 'no/such/file.json' }
-  });
-  assert.strictEqual(calls.length, 0, '找不到报告时不应上报');
-  assert.ok(output.includes('result=success'), `未找到报告按既有语义成功退出，实际：${output}`);
+test('工作目录下有同名空目录时不挡住扫描根回退：仍能扫到报告并上报', async () => {
+  const logs = [];
+  const original = console.log;
+  console.log = (...items) => logs.push(items.map((item) => String(item)).join(' '));
+  try {
+    const { captured: calls } = await runAction({
+      env: { INPUT_PATH: 'scanroot', INPUT_REPORT_PATH: 'coverage' },
+      prepare: (workspace) => {
+        // 工作目录下同名空目录（模拟 CI 仓没跑测试剩下的空 coverage/）
+        fs.mkdirSync(path.join(workspace, 'coverage'), { recursive: true });
+        // 真正的报告在扫描根下
+        const rootCov = path.join(workspace, 'scanroot', 'coverage');
+        fs.mkdirSync(rootCov, { recursive: true });
+        fs.copyFileSync(path.join(__dirname, 'fixtures', 'jacoco.xml'), path.join(rootCov, 'jacoco.xml'));
+      }
+    });
+    assert.strictEqual(calls.length, 1, `应回退到扫描根扫到报告，实际日志：\n${logs.join('\n')}`);
+    assert.ok(logs.some((line) => line.includes('改按扫描根解析')), '应输出改按扫描根解析的提示');
+  } finally {
+    console.log = original;
+  }
 });

@@ -54,7 +54,7 @@ inputs:
       validation:
         required_message: ""
   path:
-    description: "扫描根目录（可选，与 checkout 参数同名），相对 workspace 的路径。缺省为 workspace（'./' 与 '.' 视同未提供）。用于 ① git 归因推断；② 报告内源文件路径归一化；③ report_path 相对路径的回退解析根（先按工作目录解析，未命中再按本参数）。目录不存在或解析到工作区外即报错"
+    description: "扫描根目录（可选，与 checkout 参数同名），相对 workspace 的路径。缺省为 workspace（'./' 与 '.' 视同未提供）。用于 ① git 归因推断；② 报告内源文件路径归一化；③ report_path 的相对路径回退扫描根（先按工作目录扫报告，扫不到时再按本参数重扫一次）。目录不存在或解析到工作区外即报错"
     required: false
     default: ""
     layout:
