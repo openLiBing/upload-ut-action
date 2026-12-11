@@ -10,6 +10,20 @@ test('buildObsKey 构建标准 OBS 路径', () => {
   assert.strictEqual(key, 'ut-coverage-action/my-repo/20260919.14/run-123/ut-coverage.json');
 });
 
+test('buildObsKey 多仓模式追加 owner 段（同名仓不互相覆盖），单仓不追加', () => {
+  const date = new Date(2026, 8, 19, 14, 30);
+  const a = ObsUploader.buildObsKey('repo-x', 'run-123', date, 'alice');
+  const b = ObsUploader.buildObsKey('repo-x', 'run-123', date, 'bob');
+  assert.strictEqual(a, 'ut-coverage-action/repo-x/20260919.14/run-123/alice/ut-coverage.json');
+  assert.strictEqual(b, 'ut-coverage-action/repo-x/20260919.14/run-123/bob/ut-coverage.json');
+  assert.notStrictEqual(a, b);
+  // owner 为空（单仓）时键与改造前逐字符一致
+  assert.strictEqual(
+    ObsUploader.buildObsKey('repo-x', 'run-123', date, ''),
+    'ut-coverage-action/repo-x/20260919.14/run-123/ut-coverage.json'
+  );
+});
+
 test('buildObsKey 仓库名清洗非法字符', () => {
   const key = ObsUploader.buildObsKey('My_Repo!!!', '', new Date(2026, 8, 19, 8, 0));
   assert.strictEqual(key, 'ut-coverage-action/My_Repo/20260919.08/manual/ut-coverage.json');

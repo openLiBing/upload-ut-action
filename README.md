@@ -11,12 +11,15 @@
 
 ## 输入参数
 
-| 参数          | 必填 | 默认值           | 说明                                                                                         |
-| ------------- | ---- | ---------------- | -------------------------------------------------------------------------------------------- |
-| `report_path` | 否   | -                | 覆盖率报告路径，文件或目录，逗号分隔可传多个；与 `report_dir` 皆缺时启动报错并指向本参数     |
-| `report_dir`  | 否   | -                | 【已弃用】v1.0.1 前的旧输入名，等价于 `report_path`；`report_path` 优先，下个 major 版本移除 |
-| `env_type`    | 否   | `prod`           | 环境类型：`prod`（正式）/ `beta`（测试）                                                     |
-| `region`      | 否   | `cn-southwest-2` | 华为云区域                                                                                   |
+| 参数          | 必填 | 默认值           | 说明                                                                                                                                                                                                                                                         |
+| ------------- | ---- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `report_path` | 否   | -                | 覆盖率报告路径，文件或目录，逗号分隔可传多个；与 `report_dir` 皆缺时启动报错并指向本参数                                                                                                                                                                     |
+| `report_dir`  | 否   | -                | 【已弃用】v1.0.1 前的旧输入名，等价于 `report_path`；`report_path` 优先，下个 major 版本移除                                                                                                                                                                 |
+| `env_type`    | 否   | `prod`           | 环境类型：`prod`（正式）/ `beta`（测试）                                                                                                                                                                                                                     |
+| `region`      | 否   | `cn-southwest-2` | 华为云区域                                                                                                                                                                                                                                                   |
+| `repository`  | 否   | -                | 目标仓标识（完整 `.git` URL 或 `owner/name` 短写）：回调 `gitUrl` 与 OBS 仓名；缺省时单仓走平台上下文，扫描根 remote 与平台仓不同时取扫描根 remote                                                                                                           |
+| `ref`         | 否   | -                | 目标仓引用（**只接受分支名**）：按本地 `for-each-ref` 清单归一后上报 `branchName`；tag / commitId / 非法 / 本地查不到 → 仅扫描、跳过上报并告警；缺省时沿用平台上下文                                                                                         |
+| `path`        | 否   | -                | 扫描根目录（相对 workspace）。影响：① git 归因（`repository` / `ref` 的本地判定）；② 报告内**源文件路径**（`fileDetails`）的归一化根；③ `report_path` 的相对路径**回退扫描根**——先按工作目录扫报告，**扫不到报告**时再按本参数解析重扫一次。缺省 `workspace` |
 
 > v1.0.1 起 `report_dir` 重命名为 `report_path`。**旧名仍可用但不推荐**（新名缺省时自动兜底并打印弃用警告），将于下个 major 版本移除，请尽快迁移：
 >
@@ -74,7 +77,7 @@ jobs:
         run: |
           go test ./... -coverprofile=coverage.out
       - name: Upload UT coverage
-        uses: openlibing/upload-ut-action@v1.0.1
+        uses: openlibing/upload-ut-action@v1.0.3
         with:
           report_path: ./coverage.out
 ```
@@ -103,7 +106,7 @@ jobs:
         run: |
           go test ./... -coverprofile=coverage.out
       - name: Upload UT coverage
-        uses: openlibing/upload-ut-action@v1.0.2 # 按 GitHub 实际发布地址替换
+        uses: openlibing/upload-ut-action@v1.0.3 # 按 GitHub 实际发布地址替换
         with:
           report_path: ./coverage.out
 ```
@@ -127,6 +130,181 @@ jobs:
 | Rust cargo-llvm-cov   | lcov（`--lcov`）或 llvm-cov export JSON（`--json`） |
 
 `coverage.json` 等歧义文件会自动按内容识别归属工具，无需手动区分。
+
+## 统一 CI 仓多仓模式（v1.0.3+）
+
+默认用法是「一个目标仓、一条流水线」。v1.0.3 起多了第二种用法：**在一个 CI 仓配置一条流水线，用 `strategy.matrix` 并发上报多个目标仓的 UT 覆盖率**——每个 job 的 `gitUrl` / `branchName` / `commitId` 与 OBS 路径仓名都归因到它自己的目标仓，而不是 CI 仓。
+
+什么时候用：目标仓很多、希望集中管理上报入口。
+什么时候不用：只有一两个仓，直接在各仓流水线里上报更简单（单仓模式零改动）。
+
+### 三个输入
+
+三个输入都**可选**；单仓自扫时全不传，行为与 v1.0.2 完全一致。
+
+| 输入         | 一句话说明                                                                      |
+| ------------ | ------------------------------------------------------------------------------- |
+| `repository` | 目标仓：完整 `.git` URL 或 `owner/name` 短写；缺省时目标仓模式下取扫描根 remote |
+| `ref`        | 目标仓引用：**只填分支名**（tag / commitId 会被跳过上报）                       |
+| `path`       | 扫描根，缺省 `workspace`；一般不用传，检出到子目录时才写                        |
+
+### 两种形态
+
+| 形态     | 覆盖率报告从哪来                          | 是否 checkout 目标仓 | commitId 来源               |
+| -------- | ----------------------------------------- | -------------------- | --------------------------- |
+| 源码模式 | CI 仓 checkout 目标仓后跑测试生成报告     | 是                   | 目标仓 HEAD                 |
+| 产物模式 | 各仓自己跑测试并上传报告，CI 仓只下载上报 | 否                   | `ref` 的 sha / 平台触发 sha |
+
+> 源码模式要在 job 里跑测试框架，需要 runner 自带对应语言环境（Node/Java/Python/Go）；GitCode slim runner 只有 bash/git/curl，建议用 `self-hosted` 或带工具链的镜像。
+
+### 源码模式
+
+GitCode 完整示例（`repository` 存完整 `.git` URL）：
+
+```yaml
+name: multi-repo-ut-upload
+
+on:
+  workflow_dispatch:
+
+permissions:
+  repository: read # 私有目标仓需另配 PAT（token: ${{ secrets.GC_TOKEN }}）
+  id-token: write # OIDC 免密上报必需
+
+jobs:
+  ut-upload:
+    runs-on: ["self-hosted", "default"] # 需要目标仓的测试工具链
+    strategy:
+      fail-fast: false # 单仓失败不中断其余仓
+      matrix:
+        include: # 扫描范围在此维护
+          - repository: https://gitcode.com/openlibing/repo-a.git
+            ref: master
+          - repository: https://gitcode.com/openlibing/repo-b.git
+            ref: release/2026.11
+    steps:
+      - name: checkout-target
+        uses: checkout
+        with:
+          repository: ${{ matrix.repository }} # GitCode checkout 吃完整 URL
+          ref: ${{ matrix.ref }}
+
+      - name: run-tests
+        run: |
+          # 换成目标仓自己的测试命令，产出受支持的覆盖率报告
+          npm test -- --coverage
+
+      - name: upload-ut
+        uses: openlibing/upload-ut-action@v1.0.3
+        with:
+          report_path: coverage/coverage-final.json
+          repository: ${{ matrix.repository }}
+          ref: ${{ matrix.ref }}
+```
+
+GitHub 侧只有两处不同：`repository` 用 `owner/name` 短写（`actions/checkout` 只接受短写），其余步骤一致。
+
+### 产物模式
+
+各目标仓自己跑测试、把覆盖率报告上传 OBS，CI 仓只下载再上报：
+
+```yaml
+jobs:
+  ut-upload:
+    runs-on: ["codearts-hosted", "ubuntu-latest", "x64", "slim"]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - repository: https://gitcode.com/openlibing/repo-a.git
+            ref: master
+            report-url: https://obs.cn-north-4.myhuaweicloud.com/openlibing-artifacts/repo-a/coverage-final.json
+            report-file: coverage-final.json
+    steps:
+      - name: download-report
+        id: download
+        run: |
+          mkdir -p reports
+          curl -fSL --retry 3 -o "reports/${{ matrix.report-file }}" "${{ matrix.report-url }}"
+          echo "report_path=reports/${{ matrix.report-file }}" >> "$ATOMGIT_OUTPUT"
+
+      - name: upload-ut
+        uses: openlibing/upload-ut-action@v1.0.3
+        with:
+          report_path: ${{ steps.download.outputs.report_path }}
+          repository: ${{ matrix.repository }}
+          ref: ${{ matrix.ref }}
+```
+
+- 产物模式同样**只接受分支名**：填 tag 或 40 位 sha 会被识别并跳过上报（`commitId` 仍取该 sha，便于对照，但不会上传）。
+- 报告链接需要鉴权时，在下载步骤自行带预签名/带时效链接；插件不接触下载凭证。
+
+### GitHub 动态矩阵（改范围只动一个 JSON）
+
+```yaml
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.parse.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: parse
+        run: |
+          echo "matrix=$(node -e "process.stdout.write(JSON.stringify(require('./scan-config/repos.json').repos))")" >> "$GITHUB_OUTPUT"
+
+  ut-upload:
+    needs: setup
+    runs-on: ubuntu-latest
+    name: ut-${{ matrix.repo_name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.setup.outputs.matrix) }}
+    steps:
+      # 这里复用上面「源码模式」或「产物模式」的 steps
+```
+
+配套 `scan-config/repos.json`（`repository` 存 `owner/name` 短写）：
+
+```json
+{
+  "repos": [
+    { "repository": "openlibing/repo-a", "ref": "master" },
+    { "repository": "openlibing/repo-b", "ref": "release/2026.11" }
+  ]
+}
+```
+
+### 归因规则
+
+平台按**分支**登记覆盖率记录，因此 `ref` 只接受**分支名**（与 `code-metrics-action` v1.0.7 同口径）：
+
+- `ref` 为分支名（含 `origin/x`、`refs/heads/x` 这类写法）→ 有目标仓工作副本时用本地 `for-each-ref` 清单归一为短名后上报（零网络）；**产物模式没有目标仓工作副本时清单不可信**，按分支名 best-effort 上报并告警；
+- `ref` 为 tag / 40 位 commitId / 含非法字符 / 有工作副本但本地查不到 → **仅扫描、跳过上报**（不执行 OBS 上传与回调），日志给出原因与「改用分支名」建议；
+- `ref` 缺省 → 沿用平台上下文分支（tag 触发的流水线同样如此，与 v1.0.2 一致）。
+
+`commitId` 按三级取：目标仓 HEAD（仅扫描根就是目标仓时）→ `ref` 的 40 位 sha → 平台触发 sha，日志 `[commit]` 标注来源。
+
+> 为什么不再「把 tag / sha 解析成所属分支」：同一提交可属于多个分支（选哪个都是猜），浅克隆下候选分支集还不完整，最坏要一次 `fetch --unshallow`（与零网络定位冲突）。猜错会把覆盖率挂到别的分支，因此统一改为跳过并告警。
+
+> 仓库身份按「主机 + 完整 `owner/repo`」比较：`repository` 指向 GitHub 而同路径工作副本来自 GitCode 时，两者不被视为同一仓，不会借用另一平台的 HEAD。
+
+### OBS 路径规则
+
+```
+ut-coverage-action/{repoName}/{yyyyMMdd}.{HH}/{runId|manual}[/{owner}]/ut-coverage.json
+```
+
+- `repoName`：目标仓名（`owner/name` 末段，净化后）；单仓模式取平台仓名
+- `owner`：**仅多仓模式追加**。不同 owner 的同名仓在同一次矩阵运行里会算出相同的仓名 / 时间片 / runId / 文件名（对象名固定 `ut-coverage.json`），不加该段就会写入同一个对象键（后写覆盖先写，两次回调拿到同一份结果）
+- 后端只校验桶名 + `ut-coverage-action/` 前缀、不解析键内仓库段，故 owner 作为新增段是兼容的；单仓模式不追加，键格式与 v1.0.2 完全一致
+
+### 约束
+
+- `ref` 必须填**分支名**：tag / commitId 会被识别出来并跳过上报（仍会扫描并输出日志），不会把数据挂到猜测的分支上。
+- `ref` 含非法字符时同样跳过上报，非法值不会进入 git 参数。
+- 不传 `ref` 时沿用平台上下文分支，行为与 v1.0.2 一致。
 
 ## 工作原理
 

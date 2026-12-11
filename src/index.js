@@ -18,6 +18,7 @@ const CargoLlvmCovParser = require('./parser/CargoLlvmCovParser');
 const CoverageNormalizer = require('./normalizer/CoverageNormalizer');
 const ObsUploader = require('./obs/ObsUploader');
 const { detectPlatform } = require('./util/platform');
+const { resolveAttribution } = require('./utils/attribution');
 
 const PARSER_MAP = {
   jacoco: JacocoParser,
@@ -218,19 +219,35 @@ function resolveRegion() {
 
 // ---------- 主流程 ----------
 
+/** 日志清洗：去控制字符与换行，防外部可控值伪造日志行（与 utils/attribution 的 scrub 同口径） */
+function logSafe(value) {
+  return String(value == null ? '' : value)
+    .replace(/[\p{Cc}]+/gu, ' ')
+    .replace(/ {2,}/g, ' ')
+    .trim();
+}
+
 async function run() {
   const { reportPath } = resolveReportPathInput();
   const envType = (getInput('env_type') || 'prod').toLowerCase();
   const region = resolveRegion();
 
   const platform = resolvePlatformContext();
-  const { gitUrl, branchName, pipelineRunId, commitId, repoName, workspace, runNumber, pipelineName } = platform;
+  const {
+    gitUrl: platformGitUrl,
+    branchName: platformBranchName,
+    pipelineRunId,
+    commitId: platformCommitId,
+    repoName: platformRepoName,
+    workspace,
+    runNumber,
+    pipelineName
+  } = platform;
 
   console.log('===== upload-ut-action 启动 =====');
   console.log(`[INFO] 运行平台: ${platform.isGithub ? 'GitHub Actions' : 'GitCode Actions'}`);
   console.log(`[INFO] 环境类型: ${envType === 'beta' ? 'beta (测试环境)' : 'prod (正式环境)'}`);
   console.log(`[INFO] region: ${region}`);
-  console.log(`[INFO] 仓库: ${gitUrl}，分支: ${branchName || '(未识别)'}，流水线: ${pipelineRunId || 'manual'}`);
 
   if (!reportPath) {
     console.log('[ERROR] 必须配置 report_path（覆盖率报告文件或目录，逗号分隔多值）');
@@ -238,11 +255,49 @@ async function run() {
     process.exit(1);
   }
 
+  // 多仓归因（v1.0.3）：repository / ref / path 三个可选输入 + 扫描根 git 推断；
+  // 三输入缺省时单仓自扫与 v1.0.2 逐字段一致。
+  const attribution = resolveAttribution({
+    inputs: {
+      repository: getInput('repository'),
+      ref: getInput('ref'),
+      path: getInput('path')
+    },
+    workspace,
+    isGitHub: platform.isGithub,
+    platform: {
+      gitUrl: platformGitUrl,
+      branchName: platformBranchName,
+      commitId: platformCommitId,
+      repoName: platformRepoName,
+      repo: platform.isGithub
+        ? process.env.GITHUB_REPOSITORY || ''
+        : process.env.ATOMGIT_REPOSITORY || process.env.GIT_REPOSITORY || ''
+    }
+  });
+  const { gitUrl, branchName, commitId, obsRepoName: repoName, obsOwner, skipUploadReason } = attribution;
+
+  console.log(`[INFO] 仓库: ${logSafe(gitUrl)}，分支: ${logSafe(branchName) || '(未识别)'}，流水线: ${logSafe(pipelineRunId) || 'manual'}`);
+
   console.log('\n===== [1] 扫描报告 =====');
   const inputs = reportPath.split(',').map((s) => s.trim()).filter(Boolean);
-  const reports = ReportScanner.scan(inputs);
+  const scanRoot = attribution.scanRoot;
+  const scanFrom = (base) => inputs.map((item) => (path.isAbsolute(item) ? item : path.resolve(base, item)));
+  // 先用工作目录扫；**扫不到报告**且扫描根不是工作目录时，再按扫描根扫一次。
+  // 不能只判「路径是否存在」：report_path 允许传目录，工作目录下同名空目录 / 占位文件会挡住回退，
+  // 报告实际在扫描根下时仍会静默失败（PR #27 检视意见）。
+  let reports = ReportScanner.scan(scanFrom(process.cwd()));
+  if (reports.length === 0 && path.resolve(scanRoot) !== path.resolve(process.cwd())) {
+    const fromRoot = scanFrom(scanRoot);
+    const rootReports = ReportScanner.scan(fromRoot);
+    if (rootReports.length > 0) {
+      reports = rootReports;
+      console.log(`[INFO] 工作目录未找到报告，改按扫描根解析: ${inputs.join(', ')} -> ${fromRoot.join(', ')}`);
+    }
+  }
   if (reports.length === 0) {
     console.log('[WARN] 未识别到任何覆盖率报告（支持 jacoco.xml / coverage.json / coverage.out / .gcov / lcov / coverage-final.json / llvm-cov export）');
+    console.log(`[INFO] 已尝试：工作目录 ${logSafe(process.cwd())}、扫描根 ${logSafe(scanRoot)}`);
     console.log('[INFO] 常见原因：测试阶段未生成报告，或报告格式不在支持列表内');
     setOutput('result', 'success');
     return;
@@ -273,7 +328,7 @@ async function run() {
     process.exit(1);
   }
 
-  const repoRoot = resolveRepoRoot(workspace);
+  const repoRoot = resolveRepoRoot(attribution.scanRoot);
   const standardJson =
     CoverageNormalizer.normalize(
       parsedList,
@@ -283,12 +338,24 @@ async function run() {
   console.log(`[OK] 标准 JSON 组装完成: lineCoverage=${standardJson.lineCoverage}%, fileDetails=${standardJson.fileDetails.length}`);
   console.log(`[INFO] 可缺省指标: ${['branchCoverage', 'methodCoverage', 'classCoverage'].filter((k) => standardJson[k] != null).join(', ') || '无'}`);
 
+  // tag / commitId / 非法或本地查不到的 ref：平台按分支登记扫描记录，这类 ref 无法归因到分支。
+  // 为避免把覆盖率挂到错误分支，本次**完成扫描与汇总**后跳过 OBS 上传与回调（与 code-metrics-action v1.0.7 同口径）。
+  if (skipUploadReason) {
+    console.log(`[WARN] 跳过上报：${logSafe(skipUploadReason)}`);
+    console.log(
+      `[INFO] 扫描已完成（lineCoverage=${standardJson.lineCoverage}%，files=${standardJson.fileDetails.length}），` +
+        '本次不执行 OBS 上传与回调；如需上报请把 ref 改为分支名'
+    );
+    setOutput('result', 'success');
+    return;
+  }
+
   console.log('\n===== [3] OIDC 换证 + OBS 上传 + APIG 回调 =====');
   let notifyResult;
   try {
     notifyResult = await ObsUploader.uploadAndNotify(
       standardJson,
-      { repoName, pipelineRunId, gitUrl, branchName },
+      { repoName, pipelineRunId, gitUrl, branchName, owner: obsOwner },
       { envType }
     );
   } catch (err) {

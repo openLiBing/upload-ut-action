@@ -1,5 +1,5 @@
 name: "upload-ut-action"
-version: 1.0.2
+version: 1.0.3
 author: "openLiBing"
 description: "解析多种单元测试覆盖率报告（jacoco / coverage.py / go test / gcov+llvm-cov / c8 / cargo-llvm-cov）为标准 JSON，上传 OBS 并回调 OpenLibing coderepo。支持 GitCode Actions 与 GitHub Actions，OIDC 认证，SDK 自包含换证"
 
@@ -24,6 +24,42 @@ inputs:
     layout:
       type: "input"
       label: "覆盖率报告路径（旧名，已弃用，建议改用 report_path）"
+      extend_prop:
+        visible_conditions: []
+        disabled_conditions: []
+      validation:
+        required_message: ""
+  repository:
+    description: "目标仓标识（可选，与 checkout 参数同名），两种形态：完整 .git URL（GitCode 形态）或 owner/name 短写（GitHub 形态）。非空时作为回调 gitUrl 与 OBS 路径仓名；缺省时单仓沿用平台上下文，扫描根 remote 与平台仓不同时取扫描根 remote。非上述两种形态即报错"
+    required: false
+    default: ""
+    layout:
+      type: "input"
+      label: "目标仓（多仓模式）"
+      extend_prop:
+        visible_conditions: []
+        disabled_conditions: []
+      validation:
+        required_message: ""
+  ref:
+    description: "目标仓引用（可选，与 checkout 参数同名），只接受分支名（含 origin/x、refs/heads/x 写法）。有目标仓工作副本时按本地 for-each-ref 清单归一后上报（零网络）；产物模式无目标仓工作副本时无法校验，按分支名 best-effort 上报并告警。tag / 40 位 commitId / 含非法字符 / 有工作副本但本地查不到的分支 → 本次仅执行扫描并跳过上报（不执行 OBS 上传与回调），日志给出原因。缺省时沿用平台上下文分支（与 v1.0.2 一致）。与 code-metrics-action v1.0.7 同口径：同一提交可属于多个分支，不猜所属分支"
+    required: false
+    default: ""
+    layout:
+      type: "input"
+      label: "目标仓引用（多仓模式）"
+      extend_prop:
+        visible_conditions: []
+        disabled_conditions: []
+      validation:
+        required_message: ""
+  path:
+    description: "扫描根目录（可选，与 checkout 参数同名），相对 workspace 的路径。缺省为 workspace（'./' 与 '.' 视同未提供）。用于 ① git 归因推断；② 报告内源文件路径归一化；③ report_path 的相对路径回退扫描根（先按工作目录扫报告，扫不到时再按本参数重扫一次）。目录不存在或解析到工作区外即报错"
+    required: false
+    default: ""
+    layout:
+      type: "input"
+      label: "扫描根目录（多仓模式）"
       extend_prop:
         visible_conditions: []
         disabled_conditions: []

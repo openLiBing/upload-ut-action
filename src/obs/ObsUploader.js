@@ -106,12 +106,21 @@ function sanitizeKeySegment(value, fallback) {
   return s || fallback;
 }
 
-/** 构建 OBS 对象 Key：ut-coverage-action/{repoName}/{yyyyMMdd}.{HH}/{runId|manual}/ut-coverage.json */
-function buildObsKey(repoName, runId, date = new Date()) {
+/**
+ * 构建 OBS 对象 Key：ut-coverage-action/{repoName}/{yyyyMMdd}.{HH}/{runId|manual}[/{owner}]/ut-coverage.json
+ *
+ * owner 段仅在多仓模式追加（紧跟 runId）：不同 owner 的同名仓在同一次矩阵运行里会算出相同的仓名 /
+ * 时间片 / runId / 文件名（对象名固定 ut-coverage.json），不加该段就会写入同一个对象键（后写覆盖先写，
+ * 两次回调拿到同一份结果）。coderepo 只校验桶名 + `ut-coverage-action/` 前缀、不解析键内仓库段，
+ * 故新增段安全；单仓模式不追加，键格式与 v1.0.2 逐字符一致。
+ */
+function buildObsKey(repoName, runId, date = new Date(), owner) {
   const name = sanitizeKeySegment(repoName, 'unknown-repo');
   const rid = sanitizeKeySegment(runId, 'manual');
+  const ownerSeg = owner ? sanitizeKeySegment(String(owner), '') : '';
   const dateStr = `${date.getFullYear()}${String(date.getMonth() + 1).padStart(2, '0')}${String(date.getDate()).padStart(2, '0')}.${String(date.getHours()).padStart(2, '0')}`;
-  return `${OBS_PREFIX}/${name}/${dateStr}/${rid}/${OBS_OBJECT_NAME}`;
+  const ownerPath = ownerSeg ? `/${ownerSeg}` : '';
+  return `${OBS_PREFIX}/${name}/${dateStr}/${rid}${ownerPath}/${OBS_OBJECT_NAME}`;
 }
 
 /** OIDC 换证：返回 { accessKeyId, secretAccessKey, securityToken } */
@@ -208,7 +217,8 @@ function pickAcceptance(callbackResult) {
 /**
  * 执行完整上报：换证 → 上传 OBS → 回调 APIG。
  * @param {Object} standardJson 标准上报 JSON
- * @param {{repoName: string, pipelineRunId: string, gitUrl: string, branchName: string}} opts
+ * @param {{repoName: string, pipelineRunId: string, gitUrl: string, branchName: string, owner?: string}} opts
+ *        owner 仅多仓模式追加到对象键，用于区分不同 owner 的同名仓；缺省时键格式与单仓一致
  * @param {{envType: string}} opts2 环境类型
  * @returns {Promise<{obsUrl: string, recordId: (string|undefined), reportUrl: (string|undefined)}>}
  *          obsUrl 为上传对象地址；recordId/reportUrl 取自回调受理响应 data（评审对齐①：后端受理时预生成
@@ -228,7 +238,7 @@ async function uploadAndNotify(standardJson, opts, { envType = 'prod' } = {}) {
   console.log('[OK] 临时凭证获取成功（OIDC ID Token 自申请 + STS 换证）');
 
   // 2. 上传 OBS
-  const key = buildObsKey(opts.repoName, opts.pipelineRunId);
+  const key = buildObsKey(opts.repoName, opts.pipelineRunId, undefined, opts.owner);
   console.log(`[INFO] OBS 路径: obs://${OBS_BUCKET}/${key}`);
   const obsUrl = await uploadJson(standardJson, key, cred);
   console.log(`[OK] OBS 上传成功: ${obsUrl}`);
