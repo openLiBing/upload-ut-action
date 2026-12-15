@@ -77,7 +77,7 @@ jobs:
         run: |
           go test ./... -coverprofile=coverage.out
       - name: Upload UT coverage
-        uses: openlibing/upload-ut-action@v1.0.3
+        uses: openlibing/upload-ut-action@v1.1.0
         with:
           report_path: ./coverage.out
 ```
@@ -106,7 +106,7 @@ jobs:
         run: |
           go test ./... -coverprofile=coverage.out
       - name: Upload UT coverage
-        uses: openlibing/upload-ut-action@v1.0.3 # 按 GitHub 实际发布地址替换
+        uses: openlibing/upload-ut-action@v1.1.0 # 按 GitHub 实际发布地址替换
         with:
           report_path: ./coverage.out
 ```
@@ -195,7 +195,7 @@ jobs:
           npm test -- --coverage
 
       - name: upload-ut
-        uses: openlibing/upload-ut-action@v1.0.3
+        uses: openlibing/upload-ut-action@v1.1.0
         with:
           report_path: coverage/coverage-final.json
           repository: ${{ matrix.repository }}
@@ -229,7 +229,7 @@ jobs:
           echo "report_path=reports/${{ matrix.report-file }}" >> "$ATOMGIT_OUTPUT"
 
       - name: upload-ut
-        uses: openlibing/upload-ut-action@v1.0.3
+        uses: openlibing/upload-ut-action@v1.1.0
         with:
           report_path: ${{ steps.download.outputs.report_path }}
           repository: ${{ matrix.repository }}
