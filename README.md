@@ -17,8 +17,8 @@
 | `report_dir`  | 否   | -                | 【已弃用】v1.0.1 前的旧输入名，等价于 `report_path`；`report_path` 优先，下个 major 版本移除                                                                                                                                                                 |
 | `env_type`    | 否   | `prod`           | 环境类型：`prod`（正式）/ `beta`（测试）                                                                                                                                                                                                                     |
 | `region`      | 否   | `cn-southwest-2` | 华为云区域                                                                                                                                                                                                                                                   |
-| `repository`  | 否   | -                | 目标仓标识（完整 `.git` URL 或 `owner/name` 短写；统一 CI 仓多仓模式下**必填**）：回调 `gitUrl` 与 OBS 仓名；缺省时单仓走平台上下文，扫描根 remote 与平台仓不同时取扫描根 remote                                                                             |
-| `ref`         | 否   | -                | 目标仓引用（**只接受分支名**；统一 CI 仓多仓模式下**必填**）：按本地 `for-each-ref` 清单归一后上报 `branchName`；tag / commitId / 非法 / 本地查不到 → 仅扫描、跳过上报并告警；缺省时沿用平台上下文                                                           |
+| `repository`  | 否   | -                | 目标仓标识（完整 `.git` URL 或 `owner/name` 短写）：回调 `gitUrl` 与 OBS 仓名；缺省时单仓走平台上下文，扫描根 remote 与平台仓不同时取扫描根 remote                                                                                                           |
+| `ref`         | 否   | -                | 目标仓引用（**只接受分支名**）：按本地 `for-each-ref` 清单归一后上报 `branchName`；tag / commitId / 非法 / 本地查不到 → 仅扫描、跳过上报并告警；缺省时沿用平台上下文                                                                                         |
 | `path`        | 否   | -                | 扫描根目录（相对 workspace）。影响：① git 归因（`repository` / `ref` 的本地判定）；② 报告内**源文件路径**（`fileDetails`）的归一化根；③ `report_path` 的相对路径**回退扫描根**——先按工作目录扫报告，**扫不到报告**时再按本参数解析重扫一次。缺省 `workspace` |
 
 > v1.0.1 起 `report_dir` 重命名为 `report_path`。**旧名仍可用但不推荐**（新名缺省时自动兜底并打印弃用警告），将于下个 major 版本移除，请尽快迁移：
@@ -140,13 +140,13 @@ jobs:
 
 ### 三个输入
 
-统一 CI 仓多仓模式下 `repository` 与 `ref` 为**必填**（每个 job 都要显式声明目标仓与目标分支）；`path` 可选，缺省 `workspace`，目标仓检出到子目录时才写。单仓自扫时三输入都可缺省，行为与 v1.0.2 完全一致。
+三个输入都**可选**；单仓自扫时全不传，行为与 v1.0.2 完全一致。
 
-| 输入         | 必填         | 一句话说明                                                  |
-| ------------ | ------------ | ----------------------------------------------------------- |
-| `repository` | 多仓模式必填 | 目标仓：完整 `.git` URL 或 `owner/name` 短写                |
-| `ref`        | 多仓模式必填 | 目标仓分支名：**只填分支名**（tag / commitId 会被跳过上报） |
-| `path`       | 否           | 扫描根，缺省 `workspace`；一般不用传，检出到子目录时才写    |
+| 输入         | 一句话说明                                                                      |
+| ------------ | ------------------------------------------------------------------------------- |
+| `repository` | 目标仓：完整 `.git` URL 或 `owner/name` 短写；缺省时目标仓模式下取扫描根 remote |
+| `ref`        | 目标仓引用：**只填分支名**（tag / commitId 会被跳过上报）                       |
+| `path`       | 扫描根，缺省 `workspace`；一般不用传，检出到子目录时才写                        |
 
 ### 两种形态
 
@@ -198,8 +198,8 @@ jobs:
         uses: openlibing/upload-ut-action@v1.1.0
         with:
           report_path: coverage/coverage-final.json
-          repository: ${{ matrix.repository }} # 必填：目标仓，完整 .git URL 或 owner/name 短写
-          ref: ${{ matrix.ref }} # 必填：目标仓分支名（只接受分支名）
+          repository: ${{ matrix.repository }}
+          ref: ${{ matrix.ref }}
 ```
 
 GitHub 侧只有两处不同：`repository` 用 `owner/name` 短写（`actions/checkout` 只接受短写），其余步骤一致。
@@ -230,7 +230,6 @@ jobs:
 
       - name: upload-ut
         uses: openlibing/upload-ut-action@v1.1.0
-        # 多仓模式必填：repository 与 ref（产物模式无目标仓工作副本）
         with:
           report_path: ${{ steps.download.outputs.report_path }}
           repository: ${{ matrix.repository }}
