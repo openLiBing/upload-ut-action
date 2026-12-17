@@ -140,7 +140,7 @@ jobs:
 
 ### 三个输入
 
-三个输入都**可选**；单仓自扫时全不传，行为与 v1.0.2 完全一致。源码模式示例中插件只传必填参数 `report_path`，`repository` / `ref` / `path` 缺省即由扫描根 git 元数据推断目标仓；产物模式无目标仓工作副本，需显式传 `repository` 与 `ref`。
+三个输入都**可选**；单仓自扫时全不传，行为与 v1.0.2 完全一致。源码模式示例中插件只传必填参数 `report_path`，`repository` / `ref` / `path` 缺省即由扫描根 git 元数据推断目标仓（需要显式指定时的写法见「源码模式」末尾的可选输入示例）；产物模式无目标仓工作副本，需显式传 `repository` 与 `ref`。
 
 | 输入         | 一句话说明                                                                      |
 | ------------ | ------------------------------------------------------------------------------- |
@@ -202,6 +202,18 @@ jobs:
 ```
 
 GitHub 侧只有两处不同：`repository` 用 `owner/name` 短写（`actions/checkout` 只接受短写），其余步骤一致。
+
+**需要显式指定可选输入时**（一般不用——上面示例三个输入全缺省即可归因到目标仓；仅当目标仓检出到子目录，或想显式写明目标仓与分支时）：
+
+```yaml
+- name: upload-ut
+  uses: openlibing/upload-ut-action@v1.1.0
+  with:
+    report_path: coverage/coverage-final.json
+    repository: ${{ matrix.repository }} # 可选：目标仓，完整 .git URL 或 owner/name 短写
+    ref: ${{ matrix.ref }} # 可选：目标仓分支名（只接受分支名）
+    path: sub/dir # 可选：扫描根，目标仓检出到子目录时才需要
+```
 
 ### 产物模式
 
