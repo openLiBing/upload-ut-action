@@ -131,16 +131,16 @@ jobs:
 
 `coverage.json` 等歧义文件会自动按内容识别归属工具，无需手动区分。
 
-## 统一 CI 仓多仓模式（v1.0.3+）
+## 统一 CI 仓多仓模式（v1.1.0+）
 
-默认用法是「一个目标仓、一条流水线」。v1.0.3 起多了第二种用法：**在一个 CI 仓配置一条流水线，用 `strategy.matrix` 并发上报多个目标仓的 UT 覆盖率**——每个 job 的 `gitUrl` / `branchName` / `commitId` 与 OBS 路径仓名都归因到它自己的目标仓，而不是 CI 仓。
+默认用法是「一个目标仓、一条流水线」。v1.1.0 起多了第二种用法：**在一个 CI 仓配置一条流水线，用 `strategy.matrix` 并发上报多个目标仓的 UT 覆盖率**——每个 job 的 `gitUrl` / `branchName` / `commitId` 与 OBS 路径仓名都归因到它自己的目标仓，而不是 CI 仓。
 
 什么时候用：目标仓很多、希望集中管理上报入口。
 什么时候不用：只有一两个仓，直接在各仓流水线里上报更简单（单仓模式零改动）。
 
 ### 三个输入
 
-三个输入都**可选**；单仓自扫时全不传，行为与 v1.0.2 完全一致。
+三个输入都**可选**；单仓自扫时全不传，行为与 v1.0.2 完全一致。源码模式示例中插件只传必填参数 `report_path`，`repository` / `ref` / `path` 缺省即由扫描根 git 元数据推断目标仓；产物模式无目标仓工作副本，需显式传 `repository` 与 `ref`。
 
 | 输入         | 一句话说明                                                                      |
 | ------------ | ------------------------------------------------------------------------------- |
@@ -196,10 +196,9 @@ jobs:
 
       - name: upload-ut
         uses: openlibing/upload-ut-action@v1.1.0
+        # 插件输入全缺省：gitUrl / branchName / commitId 从扫描根 git 元数据推断即目标仓
         with:
           report_path: coverage/coverage-final.json
-          repository: ${{ matrix.repository }}
-          ref: ${{ matrix.ref }}
 ```
 
 GitHub 侧只有两处不同：`repository` 用 `owner/name` 短写（`actions/checkout` 只接受短写），其余步骤一致。
@@ -230,6 +229,7 @@ jobs:
 
       - name: upload-ut
         uses: openlibing/upload-ut-action@v1.1.0
+        # 产物模式无目标仓工作副本，必须显式传 repository 与 ref 才能归因到目标仓
         with:
           report_path: ${{ steps.download.outputs.report_path }}
           repository: ${{ matrix.repository }}
